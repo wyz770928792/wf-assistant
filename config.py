@@ -1,0 +1,65 @@
+# -*- coding: utf-8 -*-
+"""配置与日志：设置持久化 + 错误日志"""
+import os, json, logging
+import logging.handlers
+
+CONFIG_DIR = os.path.join(os.path.expandvars(r"%LOCALAPPDATA%"), "WF助手")
+CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
+LOG_FILE = os.path.join(CONFIG_DIR, "app.log")
+
+VERSION = "1.0.0"
+# 发布到 GitHub 后填仓库名，例如 "yourname/wf-assistant"；留空则不检查更新
+REPO = None
+
+DEFAULT_SETTINGS = {
+    "interval_minutes": 5,   # 自动跟价间隔（分钟）
+    "price_offset": 1,       # 建议价 = 最低价 - offset
+    "language": "zh",        # 显示语言：zh / en
+}
+
+
+def ensure_dir():
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+    except Exception:
+        pass
+
+
+def load_settings():
+    ensure_dir()
+    s = dict(DEFAULT_SETTINGS)
+    if os.path.exists(CONFIG_FILE):
+        try:
+            with open(CONFIG_FILE, encoding="utf-8") as f:
+                s.update(json.load(f))
+        except Exception:
+            pass
+    return s
+
+
+def save_settings(s):
+    ensure_dir()
+    try:
+        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(s, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
+def setup_logging():
+    ensure_dir()
+    logger = logging.getLogger("wfassistant")
+    if logger.handlers:
+        return logger
+    logger.setLevel(logging.INFO)
+    try:
+        h = logging.handlers.RotatingFileHandler(
+            LOG_FILE, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
+        h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        logger.addHandler(h)
+    except Exception:
+        pass
+    return logger
+
+
+log = setup_logging()

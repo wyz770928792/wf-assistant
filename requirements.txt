@@ -1,0 +1,15 @@
+# 运行依赖（Python 3.10+）
+requests==2.34.2
+Pillow==12.3.0
+numpy==2.5.5
+websocket-client==1.9.2
+
+# OCR（截图识别物品名）
+rapidocr-onnxruntime==1.4.4
+onnxruntime==1.32.0
+
+# Windows 自带 OCR（备用）
+winsdk==1.0.0b10
+
+# 打包（可选，仅构建 exe 时需要）
+pyinstaller==6.22.3

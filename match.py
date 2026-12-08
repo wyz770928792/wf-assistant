@@ -1,0 +1,212 @@
+# -*- coding: utf-8 -*-
+"""物品名匹配（中文优先）：OCR 文字 → warframe.market slug / itemId
+依赖 /v2/items 返回的 i18n 中英文名。
+性能：物品表只加载一次（内存缓存），缓存文件存 %LOCALAPPDATA%。"""
+import os, re, json, difflib
+import requests
+
+API = "https://api.warframe.market/v2"
+HEADERS = {"User-Agent": "Mozilla/5.0 Chrome/158.0", "Accept": "application/json",
+           "Platform": "pc", "Language": "zh-hans"}
+
+_APP_DIR = os.path.join(os.path.expandvars(r"%LOCALAPPDATA%"), "WF助手")
+CACHE = os.path.join(_APP_DIR, "items_cache.json")
+_ITEMS = None   # 内存缓存（关键：只加载一次）
+
+def _norm(s):
+    """规范化：去空格/标点，保留中文+字母数字，转小写"""
+    return re.sub(r'[^a-z0-9\u4e00-\u9fff]', '', (s or '').lower())
+
+
+# 中文玩家常用昵称（只收公认度高、使用广泛的；可自行扩充）
+ALIASES = {
+    # —— 战甲 ——
+    "咖喱": "excalibur",                  # Excalibur（虽不可交易，但公认度高）
+    "诺娃": "nova", "诺瓦": "nova",
+    "哪吒": "nezha",
+    "悟空": "wukong", "猴子": "wukong",
+    "高斯": "gauss",
+    "摸尸": "nekros", "摸鱼": "nekros", "死灵": "nekros",
+    "冰男": "frost", "冰": "frost",
+    "火男": "ember", "火": "ember",
+    "电男": "volt", "电": "volt",
+    "磁妹": "mag", "磁力": "mag", "磁": "mag",
+    "女枪": "mesa",
+    "沙王": "inaros", "沙男": "inaros", "沙": "inaros",
+    "猫甲": "khora", "猫女": "khora", "猫": "khora",
+    "双子": "equinox",
+    "瓦尔基里": "valkyr", "女武神": "valkyr",
+    "老头": "vauban",
+    "幽灵": "revenant", "夜灵": "revenant",
+    "玻璃": "gara",
+    "奶妈": "trinity", "奶": "trinity",
+    "音妈": "banshee",
+    "洛基": "loki",
+    "幻影": "mirage",
+    "灰烬": "ash",
+    "犀牛": "rhino", "牛": "rhino",
+    "龙王": "chroma", "龙": "chroma",
+    "树精": "oberon",
+    "鱼人": "hydroid",
+    "鸟人": "zephyr", "风女": "zephyr",
+    "女皇": "hildryn",
+    "血妈": "garuda",
+    "毒妈": "saryn", "毒": "saryn",
+    "铁拳": "atlas",
+    "猎手": "ivara",
+    "蝶妹": "titania",
+    "林波": "limbo",
+}
+
+
+def apply_aliases(text):
+    """把中文昵称替换成英文名，便于匹配。
+    单字昵称（冰/火/电…）只在短输入时替换，避免破坏完整物品名。"""
+    t = (text or "").strip()
+    short = len(_norm(t)) <= 8
+    for cn, en in ALIASES.items():
+        if cn in t:
+            if len(cn) == 1 and not short:
+                continue
+            t = t.replace(cn, " " + en + " ")
+    return t
+
+
+def search_items(text, limit=8):
+    """边输边搜：按 前缀 → 包含 的顺序返回候选 [(中文名, 英文名, slug)]"""
+    t = _norm(apply_aliases(text))
+    if not t:
+        return []
+    items = load_items()
+    prefix, contain = [], []
+    for k, (slug, iid, zh, en) in items.items():
+        name_zh = zh or en or slug
+        name_en = en or zh or slug
+        if k.startswith(t):
+            prefix.append((name_zh, name_en, slug))
+        elif t in k:
+            contain.append((name_zh, name_en, slug))
+    out, seen = [], set()
+    for zh, en, slug in prefix + contain:
+        if slug in seen:
+            continue
+        seen.add(slug)
+        out.append((zh, en, slug))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def suggest(text, n=5):
+    """给出最接近的候选物品，返回 [(score, 中文名, 英文名)]"""
+    t = _norm(apply_aliases(text))
+    if not t:
+        return []
+    items = load_items()
+    scored = []
+    for k, (slug, iid, zh, en) in items.items():
+        r = difflib.SequenceMatcher(None, t, k).ratio()
+        if t in k or k in t:            # 包含关系加分
+            r = max(r, 0.8)
+        if r >= 0.35:
+            scored.append((r, zh or en or slug, en or zh or slug))
+    scored.sort(key=lambda x: -x[0])
+    # 去重（中文名重复的只留一个）
+    out, seen = [], set()
+    for r, zh, en in scored:
+        key = (zh, en)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append((r, zh, en))
+        if len(out) >= n:
+            break
+    return out
+
+def load_items(force=False):
+    """返回 {规范化名: (slug, itemId, 中文名, 英文名)}；内存缓存，只加载一次"""
+    global _ITEMS
+    if _ITEMS is not None and not force:
+        return _ITEMS
+    if os.path.exists(CACHE) and not force:
+        try:
+            with open(CACHE, encoding="utf-8") as f:
+                data = json.load(f)
+            d = {k: tuple(v) for k, v in data.items()}
+            if d and len(next(iter(d.values()))) == 4:   # 4 元组才是新版
+                _ITEMS = d
+                return _ITEMS
+        except Exception:
+            pass
+    d = requests.get(f"{API}/items", headers=HEADERS, timeout=60).json()
+    m = {}
+    for it in d.get("data", []):
+        slug = it.get("slug", "")
+        iid = it.get("id", "")
+        i18n = it.get("i18n") or {}
+        zh = (i18n.get("zh-hans") or {}).get("name", "")
+        en = (i18n.get("en") or {}).get("name", "")
+        if zh:
+            m[_norm(zh)] = (slug, iid, zh, en)
+        if en:
+            m[_norm(en)] = (slug, iid, zh, en)
+    try:
+        os.makedirs(_APP_DIR, exist_ok=True)
+        with open(CACHE, "w", encoding="utf-8") as f:
+            json.dump({k: list(v) for k, v in m.items()}, f, ensure_ascii=False)
+    except Exception:
+        pass
+    _ITEMS = m
+    return m
+
+def _similar(a, b):
+    """两个物品名的相似度（规范化后）"""
+    return difflib.SequenceMatcher(None, _norm(a), _norm(b)).ratio()
+
+def _is_subsequence(a, b):
+    """a 的字符是否按顺序出现在 b 里（如 mag一套 ⊂ magprime一套）"""
+    it = iter(b)
+    return all(c in it for c in a)
+
+
+def _best_for(txt):
+    """单段文字 → 最佳物品匹配 (score, slug, itemId, zh, en)"""
+    t = _norm(apply_aliases(txt))
+    if len(t) < 4:
+        return None
+    items = load_items()
+    if t in items:
+        slug, iid, zh, en = items[t]
+        return (1.0, slug, iid, zh, en)
+    best = None
+    for k, (slug, iid, zh, en) in items.items():
+        if t in k:
+            sc = 0.7 + min(len(t), len(k)) / max(len(t), len(k)) * 0.3
+            if best is None or sc > best[0]:
+                best = (sc, slug, iid, zh, en)
+    if best:
+        return best
+    close = difflib.get_close_matches(t, list(items.keys()), n=1, cutoff=0.65)
+    if close:
+        slug, iid, zh, en = items[close[0]]
+        r = difflib.SequenceMatcher(None, t, close[0]).ratio()
+        # 子序列命中（如 mag一套 ⊂ magprime一套）加分
+        if _is_subsequence(t, close[0]):
+            r = max(r, 0.82)
+        return (r, slug, iid, zh, en)
+    return None
+
+def match(text):
+    """OCR 一行 → (slug, itemId, 中文名, 英文名, 置信度) 或 None"""
+    m = _best_for(text)
+    if not m:
+        return None
+    return m[1], m[2], m[3], m[4], m[0]
+
+if __name__ == "__main__":
+    import time
+    t0 = time.time()
+    load_items()
+    print(f"加载: {time.time()-t0:.2f}s")
+    for n in ["Caliban Prime 机体 蓝图", "大久和弓 Prime 上弓臂", "丧钟 Prime 枪机"]:
+        print(n, "->", _best_for(n))

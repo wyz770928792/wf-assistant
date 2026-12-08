@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# 打包产物
+build/
+dist/
+*.spec
+*.exe
+
+# 运行时缓存 / 本地配置
+items_cache.json
+token.json
+*.log
+
+# 测试/临时文件
+_*.png
+_test_*.png
+
+# 文档里的截图可以提交
+!docs/*.png

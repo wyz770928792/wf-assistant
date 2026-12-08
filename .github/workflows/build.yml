@@ -1,0 +1,78 @@
+name: Build Windows EXE + Installer
+
+on:
+  workflow_dispatch:   # 在 Actions 页面手动点 Run workflow 即可打包
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Build EXE
+        run: |
+          pyinstaller --onefile --windowed --name "WF-Assistant" `
+            --icon app_icon.ico `
+            --add-data "docs;docs" `
+            --add-data "data_nodes.json;." `
+            --add-data "data_steelpath.json;." `
+            --add-data "data_items.json;." `
+            --collect-all winsdk `
+            --collect-all rapidocr_onnxruntime `
+            --collect-all onnxruntime `
+            --collect-all websocket `
+            app.py
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build Installer
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\wf_assistant.iss
+
+      - name: Generate checksums
+        run: |
+          Get-FileHash dist\*.exe -Algorithm SHA256 | ForEach-Object {
+            "$($_.Hash)  $($_.Path | Split-Path -Leaf)"
+          } | Out-File -Encoding utf8 dist\SHA256SUMS.txt
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WF-Assistant-Windows
+          path: |
+            dist/WF-Assistant.exe
+            dist/WF-Assistant-Setup-*.exe
+
+      - name: Create Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: WF-Assistant ${{ github.ref_name }}
+          body: |
+            ## 下载
+            - **安装版**：`WF-Assistant-Setup-*.exe`（推荐，自动创建快捷方式）
+            - **绿色版**：`WF-Assistant.exe`（免安装，双击运行）
+
+            ## 说明
+            - 首次使用需在工具内点「登录 / 刷新令牌」授权一次 warframe.market
+            - 完全免费开源，官方唯一发布渠道为本仓库 Releases
+            - 下载后可用 `SHA256SUMS.txt` 校验文件完整性（防篡改）
+          files: |
+            dist/WF-Assistant.exe
+            dist/WF-Assistant-Setup-*.exe
+            dist/SHA256SUMS.txt
