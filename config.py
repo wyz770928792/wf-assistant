@@ -8,8 +8,9 @@ CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 LOG_FILE = os.path.join(CONFIG_DIR, "app.log")
 
 VERSION = "1.0.0"
+AUTHOR = "wyz770928792"
 # 发布到 GitHub 后填仓库名，例如 "yourname/wf-assistant"；留空则不检查更新
-REPO = None
+REPO = "wyz770928792/wf-assistant"
 
 DEFAULT_SETTINGS = {
     "interval_minutes": 5,   # 自动跟价间隔（分钟）
