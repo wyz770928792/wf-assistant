@@ -407,7 +407,10 @@ class App:
         tk.Label(win, text="扫码加群，新版发布 / 问题反馈 / 组队交易",
                  bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 9)).pack(pady=(3, 4))
         tk.Label(win, text="官方唯一发布渠道：GitHub Releases", bg="#f5f6f8",
-                 fg="#dc2626", font=("Microsoft YaHei UI", 8)).pack(pady=(0, 8))
+                 fg="#dc2626", font=("Microsoft YaHei UI", 8)).pack(pady=(0, 2))
+        tk.Label(win, text=f"© 2026 {getattr(config, 'AUTHOR', '')} · github.com/{getattr(config, 'REPO', '')}",
+                 bg="#f5f6f8", fg="#9ca3af",
+                 font=("Microsoft YaHei UI", 8)).pack(pady=(0, 8))
         tk.Button(win, text="复制群号", bd=0, bg="#2563eb", fg="#ffffff",
                   font=("Microsoft YaHei UI", 10), padx=18, pady=6, cursor="hand2",
                   command=lambda: self._copy("787161011")).pack()
