@@ -79,7 +79,7 @@ def search_items(text, limit=8):
         return []
     items = load_items()
     prefix, contain = [], []
-    for k, (slug, iid, zh, en) in items.items():
+    for k, (slug, iid, zh, en, _mr, _ref) in items.items():
         name_zh = zh or en or slug
         name_en = en or zh or slug
         if k.startswith(t):
@@ -104,7 +104,7 @@ def suggest(text, n=5):
         return []
     items = load_items()
     scored = []
-    for k, (slug, iid, zh, en) in items.items():
+    for k, (slug, iid, zh, en, _mr, _ref) in items.items():
         r = difflib.SequenceMatcher(None, t, k).ratio()
         if t in k or k in t:            # 包含关系加分
             r = max(r, 0.8)
@@ -133,7 +133,7 @@ def load_items(force=False):
             with open(CACHE, encoding="utf-8") as f:
                 data = json.load(f)
             d = {k: tuple(v) for k, v in data.items()}
-            if d and len(next(iter(d.values()))) == 4:   # 4 元组才是新版
+            if d and len(next(iter(d.values()))) == 6:   # 6 元组才是新版（含 maxRank + gameRef）
                 _ITEMS = d
                 return _ITEMS
         except Exception:
@@ -146,10 +146,13 @@ def load_items(force=False):
         i18n = it.get("i18n") or {}
         zh = (i18n.get("zh-hans") or {}).get("name", "")
         en = (i18n.get("en") or {}).get("name", "")
+        mr = it.get("maxRank")
+        mr = int(mr) if mr is not None else 0
+        ref = it.get("gameRef") or ""
         if zh:
-            m[_norm(zh)] = (slug, iid, zh, en)
+            m[_norm(zh)] = (slug, iid, zh, en, mr, ref)
         if en:
-            m[_norm(en)] = (slug, iid, zh, en)
+            m[_norm(en)] = (slug, iid, zh, en, mr, ref)
     try:
         os.makedirs(_APP_DIR, exist_ok=True)
         with open(CACHE, "w", encoding="utf-8") as f:
@@ -176,10 +179,10 @@ def _best_for(txt):
         return None
     items = load_items()
     if t in items:
-        slug, iid, zh, en = items[t]
+        slug, iid, zh, en, _mr, _ref = items[t]
         return (1.0, slug, iid, zh, en)
     best = None
-    for k, (slug, iid, zh, en) in items.items():
+    for k, (slug, iid, zh, en, _mr, _ref) in items.items():
         if t in k:
             sc = 0.7 + min(len(t), len(k)) / max(len(t), len(k)) * 0.3
             if best is None or sc > best[0]:
@@ -188,13 +191,101 @@ def _best_for(txt):
         return best
     close = difflib.get_close_matches(t, list(items.keys()), n=1, cutoff=0.65)
     if close:
-        slug, iid, zh, en = items[close[0]]
+        slug, iid, zh, en, _mr, _ref = items[close[0]]
         r = difflib.SequenceMatcher(None, t, close[0]).ratio()
         # 子序列命中（如 mag一套 ⊂ magprime一套）加分
         if _is_subsequence(t, close[0]):
             r = max(r, 0.82)
         return (r, slug, iid, zh, en)
     return None
+
+def item_meta(slug):
+    """按 slug 返回 (中文名, 英文名, itemId, maxRank)；找不到返回 None"""
+    items = load_items()
+    for k, (s, iid, zh, en, mr, _ref) in items.items():
+        if s == slug:
+            return (zh, en, iid, mr)
+    return None
+
+
+_DUCATS = None
+
+
+def _load_ducats():
+    """加载杜卡德数据（uniqueName → 杜卡德）"""
+    global _DUCATS
+    if _DUCATS is not None:
+        return _DUCATS
+    _DUCATS = {}
+    try:
+        import sys
+        base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+        cands = [
+            os.path.join(os.path.expandvars(r"%LOCALAPPDATA%"), "WF助手", "data_ducats.json"),
+            os.path.join(base, "data_ducats.json"),
+        ]
+        for fp in cands:
+            try:
+                with open(fp, encoding="utf-8") as f:
+                    d = json.load(f)
+                if d:
+                    _DUCATS = d
+                    break
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return _DUCATS
+
+
+def ducats_for_slug(slug):
+    """物品 slug → 杜卡德价值（没有则 None）"""
+    try:
+        items = load_items()
+        ref = None
+        for k, (s, iid, zh, en, mr, r) in items.items():
+            if s == slug:
+                ref = r
+                break
+        if not ref:
+            return None
+        duc = _load_ducats()
+        if ref in duc:
+            return duc[ref]
+        # 路径归一化再试
+        for seg in ("/Types/Game/StoreItems/", "/StoreItems/", "/Types/Game/"):
+            alt = ref.replace(seg, "/")
+            if alt in duc:
+                return duc[alt]
+        # 后缀互换：WM 用 Blueprint，官方数据用 Component（同一部件）
+        head = ref.rsplit("/", 1)[0]
+        tail = ref.rsplit("/", 1)[-1]
+        for a, b in (("Blueprint", "Component"), ("Component", "Blueprint"),
+                     ("Helmet", "Neuroptics"), ("Neuroptics", "Helmet")):
+            if a in tail:
+                alt = head + "/" + tail.replace(a, b, 1)
+                if alt in duc:
+                    return duc[alt]
+    except Exception:
+        pass
+    return None
+
+
+def game_ref_map():
+    """返回 {游戏内路径: 中文名}（用 WM 物品的 gameRef 建表）"""
+    items = load_items()
+    m = {}
+    for k, (s, iid, zh, en, mr, ref) in items.items():
+        if ref and zh:
+            m.setdefault(ref, zh)
+    return m
+
+
+def max_rank(slug):
+    """物品最高等级（mod 10、赋能 5，其它 0）"""
+    m = item_meta(slug)
+    return m[3] if m else 0
+
 
 def match(text):
     """OCR 一行 → (slug, itemId, 中文名, 英文名, 置信度) 或 None"""
