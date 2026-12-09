@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: '版本号（例如 v1.0.0）'
+        description: '版本号（例如 v1.1.0）'
         required: false
-        default: 'v1.0.0'
+        default: 'v1.1.0'
 
 permissions:
   contents: write
@@ -36,6 +36,8 @@ jobs:
             --add-data "data_nodes.json;." `
             --add-data "data_steelpath.json;." `
             --add-data "data_items.json;." `
+            --add-data "data_zh.json;." `
+            --add-data "data_ducats.json;." `
             --collect-all winsdk `
             --collect-all rapidocr_onnxruntime `
             --collect-all onnxruntime `
@@ -71,19 +73,17 @@ jobs:
           body: |
             ## 下载
 
-            - **安装版（推荐）**：`WF-Assistant-Setup-*.exe`（自动创建快捷方式，可卸载）
-            - **绿色版**：`WF-Assistant.exe`（免安装，双击运行）
+            - **安装版（推荐）**：`WF-Assistant-Setup-*.exe`
+            - **绿色版**：`WF-Assistant.exe`
 
-            ## 说明
+            ## v1.1.0 更新
 
-            - 首次使用需在工具内点「登录 / 刷新令牌」授权一次 warframe.market
-            - 完全免费开源，官方唯一发布渠道为本仓库 Releases
-            - 下载后可用 `SHA256SUMS.txt` 校验文件完整性（防篡改）
-
-            ## 功能
-
-            查价 · 手动/截图批量上架 · 自动跟价 · 我的订单 · 在线状态
-            紫卡搜索（3正1负筛选）· 玄骸搜索 · 紫卡截图分析（推荐售价）· 世界状态 · 资料库 · 商人
+            - 修复手动上架（mod/赋能需等级）、查价支持等级切换
+            - 自动跟价防「1p 害人」；4K/高 DPI 适配
+            - 截图上架支持选图片/剪贴板、识别防误、杜卡德性价比
+            - 紫卡分析改为市场评级；武器搜索模糊匹配
+            - 商人商品全中文（官方导出 17811 条）+ 数据一键更新
+            - 世界状态标注钢铁裂隙（仲裁字段官方已移除）
           files: |
             dist/WF-Assistant.exe
             dist/WF-Assistant-Setup-*.exe
