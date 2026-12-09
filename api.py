@@ -21,9 +21,11 @@ def slugify(name):
     return re.sub(r'[^a-z0-9]+', '_', name.strip().lower()).strip('_')
 
 
-def query_price(name_or_slug):
+def query_price(name_or_slug, rank=None):
     """查价，返回 dict：
     slug / min_sell / max_sell / avg_sell / n_sell / min_buy / basis
+    ranks（可选等级列表）/ by_rank（各等级统计）
+    rank 参数：只看该等级的订单（mod 0-10、赋能 0-5）；None=全部
     支持中文名、英文名、slug 三种输入。
     价格来源：优先「游戏中」卖家，其次「在线」，最后「全部」。"""
     _throttle()
@@ -54,11 +56,36 @@ def query_price(name_or_slug):
     data = d.get("data") or []
     if not data:
         raise ValueError("未找到该物品，请换个写法（中英文名都行，如 Nova Prime 一套 / nova_prime_set）")
-    sells = [o for o in data if o.get("type") == "sell" and o.get("visible")]
+    sells_all = [o for o in data if o.get("type") == "sell" and o.get("visible")]
     buys = [o for o in data if o.get("type") == "buy" and o.get("visible")]
 
     def st(o):
         return (o.get("user") or {}).get("status", "")
+
+    def _rank(o):
+        r = o.get("rank")
+        return 0 if r is None else int(r)
+
+    # 各等级统计（mod/赋能才有多等级）
+    ranks = sorted({_rank(o) for o in sells_all})
+    by_rank = {}
+    for rr in ranks:
+        sub = [o for o in sells_all if _rank(o) == rr]
+        if not sub:
+            continue
+        ing = [o["platinum"] for o in sub if st(o) == "ingame"]
+        onl = [o["platinum"] for o in sub if st(o) == "online"]
+        allp = [o["platinum"] for o in sub]
+        lst = ing or onl or allp
+        by_rank[rr] = {
+            "min": min(lst) if lst else None,
+            "max": max(lst) if lst else None,
+            "avg": round(sum(lst) / len(lst), 1) if lst else None,
+            "n": len(sub),
+            "basis": "游戏中" if ing else ("在线" if onl else "全部"),
+        }
+
+    sells = sells_all if rank is None else [o for o in sells_all if _rank(o) == rank]
 
     ingame = [o["platinum"] for o in sells if st(o) == "ingame"]
     online = [o["platinum"] for o in sells if st(o) == "online"]
@@ -79,14 +106,20 @@ def query_price(name_or_slug):
         "n_sell": len(sells), "n_basis": len(lst),
         "min_buy": min((o["platinum"] for o in buys), default=None),
         "basis": basis,
+        "ranks": ranks,
+        "by_rank": by_rank,
+        "rank": rank,
     }
 
 
-def create_order(item_id, price, quantity=1):
-    """挂卖单。返回 (成功?, 消息)"""
+def create_order(item_id, price, quantity=1, rank=None):
+    """挂卖单。返回 (成功?, 消息)
+    rank：mod/赋能必须指定（不传会被 API 拒绝 400 app.field.required）"""
     _throttle()
     body = {"itemId": item_id, "type": "sell", "platinum": int(price),
             "quantity": int(quantity), "visible": True}
+    if rank is not None:
+        body["rank"] = int(rank)
     try:
         r = requests.post(f"{API}/order", headers=auth.headers(), json=body, timeout=20)
         if r.status_code in (200, 201):
@@ -166,6 +199,49 @@ def my_orders():
     return []
 
 
+def price_by_status(slug, rank=None):
+    """按卖家状态分组统计卖价：{ingame/online/offline: {min, avg, n}}"""
+    h = {"User-Agent": auth.APP_UA, "Accept": "application/json",
+         "Platform": "pc", "Language": "zh-hans"}
+    _throttle()
+    d = requests.get(f"{API}/orders/item/{slug}", headers=h, timeout=30).json()
+    data = d.get("data") or []
+    sells = [o for o in data if o.get("type") == "sell" and o.get("visible")]
+    if rank is not None:
+        sells = [o for o in sells
+                 if (0 if o.get("rank") is None else int(o.get("rank"))) == int(rank)]
+    out = {}
+    for key in ("ingame", "online", "offline"):
+        sub = []
+        for o in sells:
+            st2 = (o.get("user") or {}).get("status") or ""
+            if st2 == key:
+                sub.append(o["platinum"])
+        if sub:
+            out[key] = {"min": min(sub), "avg": round(sum(sub) / len(sub), 1), "n": len(sub)}
+        else:
+            out[key] = {"min": None, "avg": None, "n": 0}
+    return out
+
+
+def sell_price_list(slug, rank=None):
+    """返回卖单价格列表（游戏中优先，其次在线，最后全部）"""
+    h = {"User-Agent": auth.APP_UA, "Accept": "application/json",
+         "Platform": "pc", "Language": "zh-hans"}
+    _throttle()
+    d = requests.get(f"{API}/orders/item/{slug}", headers=h, timeout=30).json()
+    data = d.get("data") or []
+    sells = [o for o in data if o.get("type") == "sell" and o.get("visible")]
+    if rank is not None:
+        sells = [o for o in sells
+                 if (0 if o.get("rank") is None else int(o.get("rank"))) == int(rank)]
+    def st(o):
+        return (o.get("user") or {}).get("status", "")
+    ing = [o["platinum"] for o in sells if st(o) == "ingame"]
+    onl = [o["platinum"] for o in sells if st(o) == "online"]
+    return ing or onl or [o["platinum"] for o in sells]
+
+
 def reprice_all():
     """把所有卖单改成「游戏中」最低价-1。返回 (改动数, 明细)"""
     import match as matcher
@@ -185,12 +261,19 @@ def reprice_all():
         if not slug:
             continue
         try:
-            ms = query_price(slug)["min_sell"]
+            prices = sell_price_list(slug, o.get("rank"))
         except Exception:
             continue
-        if not ms:
+        if not prices:
             continue
-        target = max(1, ms - 1)
+        # 防「1p 害人」：按中位价过滤异常低价，再设绝对下限 5p
+        sp = sorted(prices)
+        median = sp[len(sp) // 2]
+        floor_price = max(5, int(median * 0.4))
+        valid = [p for p in prices if p >= floor_price]
+        if not valid:
+            continue
+        target = max(floor_price, min(valid) - 1)
         if o["platinum"] == target:
             continue
         ok, st = update_order(o["id"], target)
@@ -257,16 +340,40 @@ def _weapon_name_by_slug(slug, kind):
     return slug, slug
 
 
-def _query_riven_auctions(weapon_slug, positive_stats=None, negative_stats=None):
+_DIST_CACHE = {}   # weapon_slug -> (时间戳, [价格...])
+
+
+def _weapon_distribution(weapon_slug):
+    """该武器紫卡价格分布：最便宜100 + 最贵100 合并去重，缓存 10 分钟"""
+    now = time.time()
+    hit = _DIST_CACHE.get(weapon_slug)
+    if hit and now - hit[0] < 600:
+        return hit[1]
+    seen = {}
+    for sb in ("price_asc", "price_desc"):
+        for a in _query_riven_auctions(weapon_slug, sort_by=sb):
+            if a.get("is_direct_sell") and a.get("buyout_price"):
+                seen[a.get("id") or id(a)] = a["buyout_price"]
+    vals = sorted(seen.values())
+    _DIST_CACHE[weapon_slug] = (now, vals)
+    return vals
+
+
+def _query_riven_auctions(weapon_slug, positive_stats=None, negative_stats=None,
+                          sort_by="price_asc"):
     _throttle()
     url = (f"{V1_API}/auctions/search?type=riven&weapon_url_name={weapon_slug}"
-           f"&sort_by=price_asc")
+           f"&sort_by={sort_by}")
     if positive_stats:
         url += "&positive_stats=" + ",".join(positive_stats)
     if negative_stats:
         url += "&negative_stats=" + ",".join(negative_stats)
     try:
-        d = requests.get(url, headers=auth.headers(), timeout=20).json()
+        r = requests.get(url, headers=auth.headers(), timeout=20)
+        if r.status_code == 429:          # 被限流：等 2 秒重试一次
+            time.sleep(2.0)
+            r = requests.get(url, headers=auth.headers(), timeout=20)
+        d = r.json()
         return d.get("payload", {}).get("auctions", []) or []
     except Exception:
         return []
@@ -302,7 +409,42 @@ def riven_price_ref(weapon_slug, positive_stats=None, negative_stats=None):
         out["buyout_med"] = direct[len(direct) // 2]
     if bids:
         out["bid_max"] = max(bids)
+    # 该武器紫卡行情分布（带缓存，10 分钟内不重复拉）
+    try:
+        all_direct = _weapon_distribution(weapon_slug)
+        if all_direct:
+            out["weapon_n"] = len(all_direct)
+            out["weapon_med"] = all_direct[len(all_direct) // 2]
+            out["weapon_min"] = all_direct[0]
+            out["weapon_max"] = all_direct[-1]
+            out["weapon_prices"] = all_direct
+    except Exception:
+        pass
     return out
+
+
+def riven_market_rating(pref):
+    """市场评级：这张卡的参考价超过该武器多少比例的在售紫卡（百分位）。
+    返回 (评级, 颜色, 说明, 百分位, 参考价)"""
+    if not pref:
+        return ("未知", "#6b7280", "没有行情数据", None, None)
+    base = pref.get("recommend") or pref.get("buyout_med")
+    prices = pref.get("weapon_prices") or []
+    if not base:
+        return ("未知", "#6b7280", "没有可比价格", None, None)
+    if len(prices) < 5:
+        return ("未评级", "#6b7280", "该武器行情样本不足", None, base)
+    pct = sum(1 for x in prices if x <= base) / len(prices) * 100
+    tip = f"超过该武器 {pct:.0f}% 的在售紫卡（样本 {len(prices)} 条）"
+    if pct >= 97:
+        return ("顶级", "#dc2626", tip, pct, base)
+    if pct >= 85:
+        return ("高端", "#ea580c", tip, pct, base)
+    if pct >= 60:
+        return ("中上", "#ca8a04", tip, pct, base)
+    if pct >= 30:
+        return ("普通", "#16a34a", tip, pct, base)
+    return ("冷门", "#6b7280", tip, pct, base)
 
 
 def contact_message(auction, kind):
@@ -374,7 +516,11 @@ def search_auctions(kind, weapon_slug, sort_by="price_asc", having_ephemera=Fals
     if negative_stats:
         url += "&negative_stats=" + ",".join(negative_stats)
     try:
-        d = requests.get(url, headers=auth.headers(), timeout=20).json()
+        r = requests.get(url, headers=auth.headers(), timeout=20)
+        if r.status_code == 429:          # 被限流：等 2 秒重试一次
+            time.sleep(2.0)
+            r = requests.get(url, headers=auth.headers(), timeout=20)
+        d = r.json()
         return d.get("payload", {}).get("auctions", []) or []
     except Exception:
         return []
