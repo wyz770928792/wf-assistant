@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """截图批量上架流水线：截图 → OCR → 匹配物品 → 查价 → 批量挂单"""
-import os, time
+import os, re, time
 import screenshot_ocr as so
 import match as matcher
 import api
@@ -24,6 +24,10 @@ def scan_region(img, region):
         m = matcher._best_for(txt)
         if not m or m[0] < 0.90:      # 阈值 90%，过滤弱匹配/误匹配
             continue
+        # 短噪声词（如「Prime」「蓝图」）误匹配：少于 6 个有效字符且不是精确匹配 → 丢弃
+        _norm_len = len(re.sub(r"[^a-z0-9\u4e00-\u9fff]", "", (txt or "").lower()))
+        if _norm_len < 6 and m[0] < 1.0:
+            continue
         score, slug, item_id, zh, en = m
         # 残缺帧名（没有"一套"）不许匹配成套装，避免多出重复项
         if (zh or "").endswith("一套") and "一套" not in txt:
@@ -34,7 +38,9 @@ def scan_region(img, region):
         name = zh or en
         dup = None
         for j, ex in enumerate(matched):
-            if matcher._similar(name, ex[2]) > 0.90 and name[:4] == ex[2][:4]:
+            if (matcher._similar(name, ex[2]) > 0.90
+                    and name[:4] == ex[2][:4]
+                    and abs(len(name) - len(ex[2])) <= 1):
                 dup = j
                 break
         if dup is not None:
@@ -42,6 +48,23 @@ def scan_region(img, region):
                 seen.discard(matched[dup][0])
                 matched[dup] = (slug, item_id, name, en, score, txt)
                 seen.add(slug)
+            continue
+        # 子串包含去重：如「Lavos Prime 蓝图」是「Lavos Prime 头部神经光元 蓝图」的片段
+        # → 视为同一行，保留更具体（更长/置信度更高）的那个
+        txt_n = (txt or "").strip()
+        drop = False
+        for j, ex in enumerate(matched):
+            ex_n = (ex[5] or "").strip()
+            if not txt_n or not ex_n:
+                continue
+            if (txt_n in ex_n or ex_n in txt_n) and abs(len(txt_n) - len(ex_n)) <= 4:
+                if len(txt_n) > len(ex_n) or (len(txt_n) == len(ex_n) and score > ex[4]):
+                    seen.discard(matched[j][0])
+                    matched.pop(j)
+                else:
+                    drop = True
+                break
+        if drop:
             continue
         seen.add(slug)
         matched.append((slug, item_id, name, en, score, txt))
@@ -51,12 +74,22 @@ def scan_region(img, region):
         try:
             info = api.query_price(slug)
             min_sell = info["min_sell"]
-            suggest = max(1, min_sell - 1) if min_sell else None
+            suggest = min_sell if min_sell else None   # 默认 = 当前最低价
+            try:
+                meta = matcher.item_meta(slug)
+                maxr = meta[3] if meta else 0
+            except Exception:
+                maxr = 0
+            try:
+                duc = matcher.ducats_for_slug(slug)
+            except Exception:
+                duc = None
             return {"line": ln, "name": name, "slug": slug, "item_id": item_id, "conf": conf,
                     "min_sell": min_sell, "max_sell": info["max_sell"], "avg_sell": info["avg_sell"],
-                    "n_sell": info["n_sell"], "suggest": suggest, "basis": info["basis"]}
+                    "n_sell": info["n_sell"], "suggest": suggest, "basis": info["basis"],
+                    "max_rank": maxr, "ducats": duc}
         except Exception:
-            return {"line": ln, "name": name, "slug": slug, "item_id": item_id, "conf": conf,
+            return {"line": ln, "name": name, "slug": slug, "item_id": item_id, "conf": conf, "max_rank": 0,
                     "min_sell": None, "max_sell": None, "avg_sell": None,
                     "n_sell": 0, "suggest": None, "basis": "-"}
     with ThreadPoolExecutor(max_workers=16) as ex:
