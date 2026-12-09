@@ -2,13 +2,14 @@
 """Warframe 交易助手 - 图形界面版
 功能：查价 / 手动上架 / 自动跟价 / 截图上架
 """
-import json, threading, re, time, os
+import json, threading, re, time, os, ctypes
 import requests
 import tkinter as tk
 from tkinter import ttk, messagebox
 from PIL import ImageTk
 import api
 import auth
+import datasync
 import batch
 import config
 import match as matcher
@@ -66,14 +67,26 @@ def select_region(img):
     ox, oy = (sw - disp_w) // 2, (sh - disp_h) // 2
     canvas.create_image(ox, oy, anchor='nw', image=photo)
     canvas.photo = photo
+    # 顶部操作横幅（避免用户以为界面卡住/直接跳过框选）
+    canvas.create_rectangle(0, 0, sw, 52, fill="#111827", outline="")
+    canvas.create_text(sw // 2, 26,
+                       text="按住鼠标左键拖动，框选要识别的物品区域    ·    ESC 取消    ·    双击=全屏识别",
+                       fill="#ffffff", font=("Microsoft YaHei UI", 12, "bold"))
+    hint = canvas.create_text(sw // 2, sh - 30, text="",
+                              fill="#fca5a5", font=("Microsoft YaHei UI", 11, "bold"))
     state = {'x1': None, 'y1': None, 'rect': None, 'result': None}
+
     def press(e):
         state['x1'], state['y1'] = e.x, e.y
+
     def drag(e):
+        if state['x1'] is None:
+            return
         if state['rect']:
             canvas.delete(state['rect'])
         state['rect'] = canvas.create_rectangle(state['x1'], state['y1'], e.x, e.y,
                                                 outline='#ff3333', width=3)
+
     def release(e):
         if state['x1'] is None:
             return
@@ -82,11 +95,20 @@ def select_region(img):
         t = int((min(y1, e.y) - oy) / scale)
         r = int((max(x1, e.x) - ox) / scale)
         b = int((max(y1, e.y) - oy) / scale)
+        if (r - l) < 30 or (b - t) < 20:
+            canvas.itemconfigure(hint, text="框选区域太小了，请按住左键拖动（不是单击）")
+            state['x1'] = None
+            return
         state['result'] = (max(0, l), max(0, t), min(img.width, r), min(img.height, b))
+        win.destroy()
+
+    def dbl(e):
+        state['result'] = (0, 0, img.width, img.height)
         win.destroy()
     canvas.bind('<ButtonPress-1>', press)
     canvas.bind('<B1-Motion>', drag)
     canvas.bind('<ButtonRelease-1>', release)
+    canvas.bind('<Double-Button-1>', dbl)
     win.bind('<Escape>', lambda e: win.destroy())
     win.focus_force()
     win.wait_window()
@@ -103,10 +125,36 @@ class App:
     def __init__(self, root):
         self.root = root
         root.title(f"WF-Assistant v{config.VERSION} · Warframe 市场交易助手")
-        root.geometry("740x720")
-        root.resizable(False, False)
-        root.configure(bg="#f5f6f8")
         self.settings = config.load_settings()
+        # ---- 分辨率/DPI 适配：窗口按系统缩放比放大，适配 1080p / 2K / 4K ----
+        try:
+            dpi = float(root.winfo_fpixels("1i"))
+        except Exception:
+            dpi = 96.0
+        scale = max(1.0, dpi / 96.0)
+        try:
+            sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        except Exception:
+            sw, sh = 1920, 1080
+        base_w, base_h = 740, 760
+        win_w = min(int(base_w * scale), int(sw * 0.95))
+        win_h = min(int(base_h * scale), int(sh * 0.90))
+        _geom = str(self.settings.get("geometry") or "").strip()
+        if _geom and len(_geom) > 5 and _geom[0].isdigit() and "x" in _geom:
+            try:
+                _w = int(_geom.split("x")[0])
+                if _w <= sw:            # 保存的尺寸不合理就忽略
+                    root.geometry(_geom)
+                else:
+                    root.geometry(f"{win_w}x{win_h}")
+            except Exception:
+                root.geometry(f"{win_w}x{win_h}")
+        else:
+            root.geometry(f"{win_w}x{win_h}")
+        root.protocol("WM_DELETE_WINDOW", self._on_close)
+        root.minsize(700, 560)
+        root.resizable(True, True)
+        root.configure(bg="#f5f6f8")
         api.set_lang(self.settings.get("language", "zh"))
         config.log.info("应用启动")
 
@@ -200,7 +248,6 @@ class App:
             ("玄骸搜索", self.build_lich_tab, 2),
             ("紫卡分析", self.build_riven_analysis_tab, 2),
             ("世界状态", self.build_world_tab, 2),
-            ("资料库", self.build_library_tab, 2),
             ("商人", self.build_vendor_tab, 2),
         ]
         for i, (name, builder, row) in enumerate(tabs):
@@ -454,14 +501,36 @@ class App:
         api.set_lang(lang)
         self.status.set(f"语言已切换为 {self.lang_var.get()}（重新搜索后生效）")
 
+    def _on_close(self):
+        try:
+            self.settings["geometry"] = self.root.geometry()
+            config.save_settings(self.settings)
+        except Exception:
+            pass
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
+
     def do_login(self):
-        self.login_state.set("正在打开浏览器，请在其中登录 warframe.market ...")
-        config.log.info("开始登录流程")
+        self.login_state.set("正在用默认浏览器登录...")
+        config.log.info("开始登录流程（默认浏览器）")
+
+        def status(msg):
+            self.root.after(0, lambda: (self.login_state.set(msg), self.status.set(msg)))
+
         def work():
+            tok, msg = None, ""
             try:
-                tok, msg = auth.login_from_browser()
+                tok, msg = auth.login_from_default_browser(on_status=status)
             except Exception as e:
-                tok, msg = None, f"登录失败：{e}"
+                msg = f"默认浏览器登录失败：{e}"
+            if not tok:
+                status("没读到令牌，改用工具专用浏览器登录…")
+                try:
+                    tok, msg = auth.login_from_browser_wait(on_status=status)
+                except Exception as e:
+                    tok, msg = None, f"登录失败：{e}"
             if tok:
                 config.log.info("登录成功")
             else:
@@ -498,10 +567,30 @@ class App:
         self._cands = []
         self.price_result_label = tk.Label(f, text="查询结果", bg="#f5f6f8", fg="#374151",
                  font=("Microsoft YaHei UI", 9, "bold"))
-        self.price_result_label.pack(anchor="w", padx=10, pady=(4, 0))
-        self.price_result = tk.Text(f, height=2, font=("Microsoft YaHei UI", 9), state="disabled",
-                                    bg="#ffffff", bd=1, relief="solid")
-        self.price_result.pack(fill="x", padx=10)
+        self.price_result_label.pack(anchor="w", padx=10, pady=(3, 0))
+        # 三列紧凑布局（比竖排文本省一大截高度，卖家列表能多显示）
+        rf = tk.Frame(f, bg="#f5f6f8")
+        rf.pack(fill="x", padx=10, pady=(1, 2))
+        self.price_result_frame = rf
+        for c in (1, 3, 5):
+            rf.columnconfigure(c, weight=1)
+        self._price_cells = {}
+        layout = [
+            ("name", 0, 0, "物品："), ("src", 0, 2, "来源："), ("cnt", 0, 4, "卖单："),
+            ("min", 1, 0, "最低："), ("avg", 1, 2, "平均："), ("max", 1, 4, "最高："),
+            ("sug", 2, 0, "建议上架："), ("buy", 2, 2, "最高买价："), ("tip", 2, 4, ""),
+        ]
+        for key, row, col, title in layout:
+            tk.Label(rf, text=title, bg="#f5f6f8", fg="#6b7280",
+                     font=("Microsoft YaHei UI", 9)).grid(row=row, column=col, sticky="w")
+            lbl = tk.Label(rf, text="—", bg="#f5f6f8", fg="#1f2937", anchor="w",
+                           font=("Microsoft YaHei UI", 9, "bold"))
+            lbl.grid(row=row, column=col + 1, sticky="w", padx=(0, 14))
+            self._price_cells[key] = lbl
+        self._price_cells["tip"].config(font=("Microsoft YaHei UI", 8), fg="#9ca3af")
+        # 等级切换（mod/赋能才显示）
+        self.rank_frame = ttk.Frame(f)
+        self.rank_frame.pack(fill="x", padx=10, pady=(3, 0))
         tk.Label(f, text="卖单列表（游戏中优先）· 点「联系卖家」复制私聊", bg="#f5f6f8", fg="#374151",
                  font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", padx=10, pady=(6, 0))
         oframe = ttk.Frame(f); oframe.pack(fill="both", expand=True, padx=10, pady=(2, 8))
@@ -557,6 +646,78 @@ class App:
         self.suggest_frame.pack_forget()
         self.do_price()
 
+    def _render_rank_buttons(self, info):
+        for w in self.rank_frame.winfo_children():
+            w.destroy()
+        ranks = info.get("ranks") or []
+        by = info.get("by_rank") or {}
+        if len(ranks) < 2:
+            return
+        ttk.Label(self.rank_frame, text="等级：").grid(row=0, column=0, sticky="w")
+        maxr = max(ranks)
+        per_row = 5
+        for i, rr in enumerate(ranks):
+            d = by.get(rr) or {}
+            label = "满级" if rr == maxr else str(rr)
+            txt = f"{label}: {d.get('min')}p" if d.get("min") is not None else label
+            b = ttk.Button(self.rank_frame, text=txt, width=9,
+                           command=lambda r=rr: self._requery_rank(info["slug"], r))
+            if rr == maxr:
+                b.configure(style="Accent.TButton")
+            b.grid(row=i // per_row, column=1 + i % per_row, padx=2, pady=1, sticky="w")
+        ttk.Label(self.rank_frame, text="点数字只看该等级（满级=10/5）",
+                  foreground="#9ca3af",
+                  font=("Microsoft YaHei UI", 8)).grid(row=0, column=1 + per_row,
+                                                       sticky="w", padx=6)
+
+    def _requery_rank(self, slug, rank):
+        self.status.set("按等级重新查询...")
+
+        def work():
+            try:
+                info = api.query_price(slug, rank)
+                disp = slug.replace("_", " ").title()
+                try:
+                    meta = matcher.item_meta(slug)
+                    if meta:
+                        disp = meta[0] or meta[1] or disp
+                except Exception:
+                    pass
+
+                rtxt = f"（等级 {rank}）" if rank is not None else "（全部等级）"
+                self.root.after(0, lambda: self._render_price_info(disp, info, rtxt))
+                self.root.after(0, lambda: self._render_rank_buttons(info))
+                self.status.set("完成")
+            except Exception as e:
+                self.root.after(0, lambda: self.status.set(f"失败：{e}"))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _render_price_info(self, disp, info, rtxt=""):
+        c = self._price_cells
+
+        def v(x):
+            return f"{x}p" if x is not None else "无"
+        c["name"].config(text=disp + rtxt, fg="#1f2937")
+        c["src"].config(text=f"{info.get('basis', '')}（{info.get('n_basis', 0)} 个）")
+        c["cnt"].config(text=str(info.get("n_sell", 0)))
+        c["min"].config(text=v(info.get("min_sell")), fg="#16a34a")
+        c["avg"].config(text=v(info.get("avg_sell")))
+        c["max"].config(text=v(info.get("max_sell")))
+        mn = info.get("min_sell")
+        c["sug"].config(text=f"{max(1, mn - 1)}p" if mn else "—", fg="#16a34a")
+        c["buy"].config(text=v(info.get("min_buy")))
+        c["tip"].config(text="建议上架 = 最低价 - 1")
+
+    def _price_error(self, msg, sug=None):
+        c = self._price_cells
+        c["name"].config(text=msg, fg="#dc2626")
+        for k in ("src", "cnt", "min", "avg", "max", "sug", "buy"):
+            c[k].config(text="—", fg="#1f2937")
+        if sug:
+            c["tip"].config(text="试试：" + "、".join(x[1] for x in sug[:4]))
+        else:
+            c["tip"].config(text="")
+
     def _show_price_orders(self, slug, en_name):
         for w in self.price_orders_inner.winfo_children():
             w.destroy()
@@ -570,28 +731,193 @@ class App:
         for o in orders:
             user = o.get("user") or {}
             row = ttk.Frame(self.price_orders_inner)
-            row.pack(fill="x", pady=1)
+            row.pack(fill="x", pady=0)
             row.columnconfigure(1, weight=1)
-            ttk.Label(row, text=f"{o.get('platinum')}p", width=8).grid(row=0, column=0, sticky="w")
+            ttk.Label(row, text=f"{o.get('platinum')}p", width=7,
+                      font=("Microsoft YaHei UI", 9)).grid(row=0, column=0, sticky="w")
             seller = user.get("ingameName") or user.get("ingame_name") or "?"
-            ttk.Label(row, text=f"{seller}({user.get('status','')})",
-                      anchor="w").grid(row=0, column=1, sticky="w")
-            ttk.Label(row, text=f"x{o.get('quantity')}", width=5).grid(row=0, column=2, sticky="w")
+            ttk.Label(row, text=f"{seller}({user.get('status','')})", anchor="w",
+                      font=("Microsoft YaHei UI", 9)).grid(row=0, column=1, sticky="w")
+            ttk.Label(row, text=f"x{o.get('quantity')}", width=4,
+                      font=("Microsoft YaHei UI", 9)).grid(row=0, column=2, sticky="w")
             ttk.Button(row, text="联系卖家", width=9,
                        command=lambda s=seller, p=o.get("platinum"):
                        self._copy(api.buy_message(en_name, s, p))).grid(row=0, column=3, sticky="e")
 
     def build_list_tab(self, parent):
         f = ttk.Frame(parent)
-        ttk.Label(f, text="物品名：").grid(row=0, column=0, sticky="e", padx=8, pady=6)
-        self.list_item = ttk.Entry(f, width=30); self.list_item.grid(row=0, column=1, pady=6)
-        ttk.Label(f, text="价格(白金)：").grid(row=1, column=0, sticky="e", padx=8, pady=6)
-        self.list_price = ttk.Entry(f, width=10); self.list_price.grid(row=1, column=1, sticky="w", pady=6)
-        ttk.Label(f, text="数量：").grid(row=2, column=0, sticky="e", padx=8, pady=6)
-        self.list_qty = ttk.Entry(f, width=10); self.list_qty.insert(0, "1"); self.list_qty.grid(row=2, column=1, sticky="w", pady=6)
-        ttk.Button(f, text="上架", command=self.do_list, style="Accent.TButton").grid(row=3, column=1, sticky="w", pady=10)
-        ttk.Label(f, text="说明：上架走 API 自动完成（需已登录令牌，首次会自动从浏览器提取）。", foreground="#888").grid(row=4, column=0, columnspan=2, padx=8)
+        top = ttk.Frame(f)
+        top.pack(fill="x", padx=10, pady=(10, 2))
+        ttk.Label(top, text="物品名：").pack(side="left")
+        self.list_item = ttk.Entry(top, width=32)
+        self.list_item.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self.list_item.bind("<KeyRelease>", self._on_list_typing)
+        self.list_item.bind("<Down>", lambda e: self._focus_list_suggest())
+        self.list_item.bind("<Return>", lambda e: self._refresh_list_ref())
+        # 联想候选（默认隐藏）
+        self.list_suggest_frame = ttk.Frame(f)
+        self.list_suggest_list = tk.Listbox(self.list_suggest_frame, height=6,
+                                            font=("Microsoft YaHei UI", 9),
+                                            activestyle="none", exportselection=False)
+        self.list_suggest_list.pack(fill="x", padx=10)
+        self.list_suggest_list.bind("<<ListboxSelect>>", self._on_list_suggest_pick)
+        self.list_suggest_list.bind("<Return>", self._on_list_suggest_pick)
+        self.list_suggest_list.bind("<Escape>", lambda e: self.list_suggest_frame.pack_forget())
+        self._list_cands = []
+        self._list_suggest_val = None
+        # 价格参考
+        self.list_ref_label = tk.Label(f, text="价格参考（游戏中 / 在线 / 离线）", bg="#f5f6f8",
+                                       fg="#374151", font=("Microsoft YaHei UI", 9, "bold"))
+        self.list_ref_label.pack(anchor="w", padx=10, pady=(6, 0))
+        self.list_ref = tk.Text(f, height=6, font=("Microsoft YaHei UI", 9), state="disabled",
+                                bg="#ffffff", bd=1, relief="solid")
+        self.list_ref.pack(fill="x", padx=10)
+
+        def hint(s):
+            self.list_ref.config(state="normal")
+            self.list_ref.delete("1.0", "end")
+            self.list_ref.insert("1.0", s)
+            self.list_ref.config(state="disabled")
+        self._set_list_ref = hint
+        hint("输入物品名后自动查询价格（游戏中最准，其次在线/离线）")
+
+        # 价格 / 数量
+        prow = ttk.Frame(f)
+        prow.pack(fill="x", padx=10, pady=(8, 2))
+        ttk.Label(prow, text="价格(白金)：").pack(side="left")
+        self.list_price = ttk.Entry(prow, width=10)
+        self.list_price.pack(side="left")
+        ttk.Button(prow, text="填入建议价", command=self._fill_suggest_price).pack(side="left", padx=8)
+        ttk.Label(prow, text="数量：").pack(side="left", padx=(16, 0))
+        self.list_qty = ttk.Entry(prow, width=8)
+        self.list_qty.insert(0, "1")
+        self.list_qty.pack(side="left")
+        # 等级
+        rrow = ttk.Frame(f)
+        rrow.pack(fill="x", padx=10, pady=(2, 2))
+        ttk.Label(rrow, text="等级：").pack(side="left")
+        self.list_rank = tk.StringVar(value="0")
+        self.list_rank_cb = ttk.Combobox(rrow, textvariable=self.list_rank, width=8,
+                                         state="readonly",
+                                         values=[str(i) for i in range(0, 17)])
+        self.list_rank_cb.pack(side="left")
+        self.list_rank_cb.bind("<<ComboboxSelected>>", lambda e: self._refresh_list_ref())
+        ttk.Label(rrow, text="（mod/赋能必需：mod 满级=10、赋能满级=5；普通物品填 0）",
+                  foreground="#9ca3af",
+                  font=("Microsoft YaHei UI", 8)).pack(side="left", padx=8)
+        ttk.Button(f, text="上架", command=self.do_list,
+                   style="Accent.TButton").pack(anchor="w", padx=10, pady=10)
+        ttk.Label(f, text="说明：上架走 API 自动完成（需已登录令牌，首次用默认浏览器登录）。",
+                  foreground="#888").pack(anchor="w", padx=10)
         return f
+
+    # ---- 手动上架：联想 + 价格参考 ----
+    def _on_list_typing(self, e):
+        if e.keysym in ("Return", "Up", "Down", "Escape", "Tab"):
+            return
+        q = self.list_item.get().strip()
+        if not q:
+            self.list_suggest_frame.pack_forget()
+            return
+        try:
+            cands = matcher.search_items(q, 8)
+        except Exception:
+            cands = []
+        self._list_cands = cands
+        self.list_suggest_list.delete(0, "end")
+        for zh, en, slug in cands:
+            self.list_suggest_list.insert("end", zh if zh == en else f"{zh}  ｜  {en}")
+        if cands:
+            try:
+                self.list_suggest_frame.pack(fill="x", before=self.list_ref_label)
+            except Exception:
+                self.list_suggest_frame.pack(fill="x")
+        else:
+            self.list_suggest_frame.pack_forget()
+
+    def _focus_list_suggest(self):
+        if self._list_cands:
+            self.list_suggest_list.focus_set()
+            self.list_suggest_list.selection_clear(0, "end")
+            self.list_suggest_list.selection_set(0)
+            self.list_suggest_list.activate(0)
+        return "break"
+
+    def _on_list_suggest_pick(self, e=None):
+        sel = self.list_suggest_list.curselection()
+        if not sel or not self._list_cands:
+            return
+        zh, en, slug = self._list_cands[sel[0]]
+        self.list_item.delete(0, "end")
+        self.list_item.insert(0, zh)
+        self.list_suggest_frame.pack_forget()
+        self._refresh_list_ref()
+
+    def _refresh_list_ref(self):
+        name = self.list_item.get().strip()
+        if not name:
+            return
+
+        def work():
+            try:
+                m = matcher._best_for(name)
+                if not m:
+                    self.root.after(0, lambda: self._set_list_ref("没找到这个物品，换个写法试试"))
+                    return
+                slug = m[1]
+                maxr = matcher.max_rank(slug)
+                rk = None
+                if maxr > 0:
+                    # 换了物品 → 默认满级；同物品改等级 → 用用户选的
+                    if getattr(self, "_list_last_slug", None) != slug:
+                        rk = maxr
+                        self.root.after(0, lambda v=maxr: self.list_rank.set(str(v)))
+                    else:
+                        try:
+                            rk = int(self.list_rank.get() or 0)
+                        except Exception:
+                            rk = 0
+                        rk = min(rk, maxr)
+                self._list_last_slug = slug
+                ref = api.price_by_status(slug, rk)
+                disp = m[3] or m[4] or slug
+                rtxt = f"（等级 {rk}）" if rk is not None else ""
+                lines = [f"物品：{disp}{rtxt}"]
+                suggestion = None
+                for key, label in (("ingame", "游戏中"), ("online", "在线"), ("offline", "离线")):
+                    dd = ref.get(key) or {}
+                    if dd.get("n"):
+                        lines.append(f"{label}：最低 {dd['min']}p · 均价 {dd['avg']}p（{dd['n']} 个）")
+                        if key == "ingame" and suggestion is None:
+                            suggestion = max(1, dd["min"] - 1)
+                    else:
+                        lines.append(f"{label}：暂无")
+                if suggestion is None:
+                    for key in ("online", "offline"):
+                        dd = ref.get(key) or {}
+                        if dd.get("n"):
+                            suggestion = max(1, dd["min"] - 1)
+                            break
+                if suggestion:
+                    lines.append(f"建议上架：{suggestion}p（参考最低价 -1）")
+                self._list_suggest_val = suggestion
+                txt = "\n".join(lines)
+                self.root.after(0, lambda: self._set_list_ref(txt))
+
+            except Exception as e:
+                msg = f"价格参考获取失败：{e}"
+                self.root.after(0, lambda: self._set_list_ref(msg))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _fill_suggest_price(self):
+        v = getattr(self, "_list_suggest_val", None)
+        if not v:
+            self.status.set("先输入物品名，等价格参考出来再点")
+            return
+        self.list_price.delete(0, "end")
+        self.list_price.insert(0, str(v))
+        self.status.set(f"已填入建议价 {v}p")
 
     def build_auto_tab(self, parent):
         f = ttk.Frame(parent)
@@ -657,6 +983,7 @@ class App:
         except Exception:
             pass
         bar = ttk.Frame(f); bar.pack(fill="x", padx=10, pady=(2, 0))
+        self._add_weapon_suggest(f, self.riven_entry, api.riven_weapons, before=bar)
         ttk.Label(bar, text="正面：").pack(side="left")
         self.riven_pos = []
         for i in range(3):
@@ -789,19 +1116,133 @@ class App:
                        command=lambda a=a: self._copy(api.contact_message(a, "riven"))).grid(
                 row=0, column=4, sticky="e", padx=(8, 0))
 
+    @staticmethod
+    def _w_names(w):
+        i18n = w.get("i18n") or {}
+        zh = ((i18n.get("zh-hans") or {}).get("name") or "").lower()
+        en = ((i18n.get("en") or {}).get("name") or "").lower()
+        return zh, en, (w.get("slug") or "")
+
     def _resolve_weapon_slug(self, name, weapons):
+        """武器名 → slug：精确 → 名称精确 → 包含 → 模糊（错别字/简写）"""
+        import difflib
         n = (name or "").strip().lower()
         if not n:
             return None
+        n2 = re.sub(r"[\s\-_·.()（）]", "", n)
         for w in weapons:
-            if w.get("slug") == n:
-                return n
-        for w in weapons:
-            zh = api.weapon_name(w).lower()
-            en = (((w.get("i18n") or {}).get("en") or {}).get("name") or "").lower()
-            if n in zh or n in en or n in (w.get("slug") or ""):
+            if (w.get("slug") or "") == n:
                 return w.get("slug")
-        return None
+        for w in weapons:
+            zh, en, slug = self._w_names(w)
+            if n in (zh, en) or (n2 and n2 in (zh.replace("·", ""), en)):
+                return slug
+        best, best_len = None, 0
+        for w in weapons:
+            zh, en, slug = self._w_names(w)
+            hay = zh + " " + en + " " + slug
+            if n in hay or (n2 and n2 in hay.replace("·", "")):
+                ln = len(hay)
+                if best is None or ln < best_len:
+                    best, best_len = slug, ln
+        if best:
+            return best
+        best, best_score = None, 0.0
+        q = n2 or n
+        for w in weapons:
+            zh, en, slug = self._w_names(w)
+            for cand in (zh, en, slug.replace("_", " ")):
+                if not cand:
+                    continue
+                c = cand.replace("·", "")
+                r = difflib.SequenceMatcher(None, q, c).ratio()
+                # 子串最佳匹配（"典客" vs "信条典客"）
+                if len(q) >= 2 and len(c) >= len(q):
+                    for i in range(len(c) - len(q) + 1):
+                        r = max(r, difflib.SequenceMatcher(None, q, c[i:i + len(q)]).ratio())
+                if q in c:
+                    r = max(r, 0.9)
+                if r > best_score:
+                    best_score, best = r, slug
+        return best if best_score >= 0.75 else None
+
+    def _weapon_suggestions(self, q, weapons, limit=8):
+        """输入 → 武器候选 [(中文名, 英文名, slug)]"""
+        q = (q or "").strip().lower()
+        if not q:
+            return []
+        q2 = re.sub(r"[\s\-_·.()（）]", "", q)
+        out, seen = [], set()
+        for w in weapons:
+            zh, en, slug = self._w_names(w)
+            hay = (zh + " " + en + " " + slug).replace("·", "")
+            if q in (zh, en) or (q2 and q2 in hay):
+                if slug in seen:
+                    continue
+                seen.add(slug)
+                i18n = w.get("i18n") or {}
+                zh_name = ((i18n.get("zh-hans") or {}).get("name") or slug)
+                en_name = ((i18n.get("en") or {}).get("name") or slug)
+                out.append((zh_name, en_name, slug))
+            if len(out) >= limit:
+                break
+        return out
+
+    def _add_weapon_suggest(self, parent, entry, weapons_fn, before=None):
+        """输入框下方加联想下拉（默认隐藏）"""
+        frame = ttk.Frame(parent)
+        lb = tk.Listbox(frame, height=6, font=("Microsoft YaHei UI", 9),
+                        activestyle="none", exportselection=False)
+        lb.pack(fill="x", padx=10)
+        st = {"cands": []}
+
+        def refresh(e=None):
+            ks = getattr(e, "keysym", "") if e is not None else ""
+            if ks == "Down":
+                if st["cands"]:
+                    lb.focus_set()
+                    lb.selection_clear(0, "end")
+                    lb.selection_set(0)
+                    lb.activate(0)
+                return
+            if ks in ("Return", "Up", "Escape", "Tab"):
+                return
+            q = entry.get().strip()
+            if not q:
+                frame.pack_forget()
+                return
+            try:
+                ws = weapons_fn()
+            except Exception:
+                ws = []
+            cands = self._weapon_suggestions(q, ws)
+            st["cands"] = cands
+            lb.delete(0, "end")
+            for zh, en, slug in cands:
+                lb.insert("end", zh if zh == en else f"{zh}  ｜  {en}")
+            if cands:
+                try:
+                    frame.pack(fill="x", padx=10, before=before)
+                except Exception:
+                    frame.pack(fill="x", padx=10)
+            else:
+                frame.pack_forget()
+
+        def pick(e=None):
+            sel = lb.curselection()
+            if not sel or not st["cands"]:
+                return
+            zh, en, slug = st["cands"][sel[0]]
+            entry.delete(0, "end")
+            entry.insert(0, zh)
+            frame.pack_forget()
+            entry.focus_set()
+
+        entry.bind("<KeyRelease>", refresh, add="+")
+        lb.bind("<<ListboxSelect>>", pick)
+        lb.bind("<Return>", pick)
+        lb.bind("<Escape>", lambda e: frame.pack_forget())
+        return st
 
     # ---------- 玄骸搜索 ----------
     def build_lich_tab(self, parent):
@@ -809,8 +1250,8 @@ class App:
         top = ttk.Frame(f); top.pack(fill="x", padx=10, pady=(10, 2))
         ttk.Label(top, text="类型：").pack(side="left")
         self.lich_kind = tk.StringVar(value="玄骸（赤毒）")
-        ttk.Combobox(top, textvariable=self.lich_kind, state="readonly", width=12,
-                     values=["玄骸（赤毒）", "姐妹（信条）"]).pack(side="left")
+        ttk.Combobox(top, textvariable=self.lich_kind, state="readonly", width=15,
+                     values=["玄骸（赤毒）", "姐妹（信条）", "i佬（科技细胞）"]).pack(side="left")
         ttk.Label(top, text="  武器名：").pack(side="left")
         self.lich_entry = ttk.Entry(top, width=16)
         self.lich_entry.pack(side="left")
@@ -818,6 +1259,9 @@ class App:
         ttk.Button(top, text="搜索", command=self.do_lich_search, style="Accent.TButton").pack(side="left", padx=6)
         # 排序 + 元素 + 幻纹筛选
         bar = ttk.Frame(f); bar.pack(fill="x", padx=10, pady=(2, 0))
+        self._add_weapon_suggest(f, self.lich_entry,
+                                 lambda: api.lich_weapons() + api.sister_weapons(),
+                                 before=bar)
         ttk.Label(bar, text="排序：").pack(side="left")
         self.lich_sort = tk.StringVar(value="价格低→高")
         cb1 = ttk.Combobox(bar, textvariable=self.lich_sort, state="readonly", width=12,
@@ -838,7 +1282,7 @@ class App:
                                    font=("Microsoft YaHei UI", 9), activebackground="#e5e7eb",
                                    cursor="hand2", command=self._toggle_ephem)
         self.ephem_btn.pack(side="left", padx=10)
-        self.lich_state = tk.StringVar(value="输入武器名后搜索（如 赤沙皇 / kuva_zarr）")
+        self.lich_state = tk.StringVar(value="输入武器名后搜索（打一半也行，如 布拉玛 / bramma）；i佬（科技细胞）WM 无行情，只能游戏内交易")
         tk.Label(f, textvariable=self.lich_state, bg="#f5f6f8", fg="#9ca3af",
                  font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=10)
         # 表头
@@ -876,13 +1320,28 @@ class App:
 
     def do_lich_search(self):
         name = self.lich_entry.get().strip()
+        kt = self.lich_kind.get()
+        if "i佬" in kt or "科技" in kt:
+            self.lich_state.set("warframe.market 不支持 i佬（科技细胞终幕者）拍卖，"
+                                "只能游戏内交易频道买卖。幻纹/情绪动作/玩偶是主要卖点。")
+            return
         if not name:
             messagebox.showwarning("提示", "请输入武器名"); return
-        kind = "lich" if "玄骸" in self.lich_kind.get() else "sister"
+        kind = "lich" if "玄骸" in kt else "sister"
         weapons = api.lich_weapons() if kind == "lich" else api.sister_weapons()
+        other_weapons = api.sister_weapons() if kind == "lich" else api.lich_weapons()
         self.lich_state.set("搜索中...")
+
         def work():
+            use_kind = kind
             slug = self._resolve_weapon_slug(name, weapons)
+            if not slug:
+                # 自动换类型：玄骸页搜「典客」其实是姐妹武器
+                slug = self._resolve_weapon_slug(name, other_weapons)
+                if slug:
+                    use_kind = "sister" if kind == "lich" else "lich"
+                    label = "姐妹（信条）" if use_kind == "sister" else "玄骸（赤毒）"
+                    self.root.after(0, lambda lb=label: self.lich_kind.set(lb))
             if not slug:
                 self.root.after(0, lambda: self.lich_state.set("没找到这个武器，换个写法试试"))
                 return
@@ -893,7 +1352,7 @@ class App:
                     "辐射": "radiation", "冲击": "impact", "磁力": "magnetic",
                     "爆炸": "blast", "腐蚀": "corrosive", "病毒": "viral", "毒气": "gas"}
             elem = emap.get(self.lich_elem.get())
-            aucs = api.search_auctions(kind, slug, sb, self.lich_ephem.get(), elem)
+            aucs = api.search_auctions(use_kind, slug, sb, self.lich_ephem.get(), elem)
             self.root.after(0, lambda: self._show_lich(aucs, slug))
         threading.Thread(target=work, daemon=True).start()
 
@@ -1031,7 +1490,10 @@ class App:
             kv(b, "任务", a["mission"])
             kv(b, "剩余", a["left"], "#dc2626")
         else:
-            kv(b, "", "暂无仲裁", "#9ca3af")
+            kv(b, "", "官方数据未提供", "#9ca3af")
+            tk.Label(b, text="官方 worldState 已移除仲裁字段，\n请在游戏内「世界状态」窗口查看",
+                     bg="#ffffff", fg="#9ca3af", anchor="w", justify="left",
+                     font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(2, 0))
 
         # 虚空裂隙（全宽，两列排）
         fiss = d.get("fissures") or []
@@ -1051,10 +1513,15 @@ class App:
                 tk.Label(cell, text=f"{tier}（{len(groups[tier])}）", bg="#ffffff",
                          fg="#7c3aed", anchor="w",
                          font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w")
-                for fi in groups[tier]:
+                for fi in sorted(groups[tier], key=lambda x: not x.get("hard")):
                     place = fi.get("place") or "未知地点"
-                    line = f"{place}  {fi['mission']} · {fi['left']}"
-                    tk.Label(cell, text=line, bg="#ffffff", fg="#374151", anchor="w",
+                    if fi.get("hard"):
+                        line = f"【钢铁】{place}  {fi['mission']} · {fi['left']}"
+                        color = "#b45309"
+                    else:
+                        line = f"{place}  {fi['mission']} · {fi['left']}"
+                        color = "#374151"
+                    tk.Label(cell, text=line, bg="#ffffff", fg=color, anchor="w",
                              font=("Microsoft YaHei UI", 9)).pack(anchor="w")
         else:
             kv(b, "", "暂无裂隙", "#9ca3af")
@@ -1090,56 +1557,6 @@ class App:
             kv(b, "虚空商人", "未出现", "#9ca3af")
         kv(b, "入侵", f"当前 {d.get('invasion', 0)} 个")
 
-    # ---------- 资料库 ----------
-    def build_library_tab(self, parent):
-        f = ttk.Frame(parent)
-        top = ttk.Frame(f); top.pack(fill="x", padx=10, pady=(10, 2))
-        ttk.Label(top, text="搜物品：").pack(side="left")
-        self.lib_entry = ttk.Entry(top, width=30)
-        self.lib_entry.pack(side="left")
-        self.lib_entry.bind("<KeyRelease>", self._on_lib_typing)
-        self.lib_entry.bind("<Return>", self._on_lib_typing)
-        self.lib_state = tk.StringVar(value="边打边搜（中文/英文名）· 点一行直接查价")
-        tk.Label(f, textvariable=self.lib_state, bg="#f5f6f8", fg="#9ca3af",
-                 font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=10)
-        frame = ttk.Frame(f); frame.pack(fill="both", expand=True, padx=10, pady=(4, 8))
-        canvas = tk.Canvas(frame, highlightthickness=0, bg="#f5f6f8")
-        sb = ttk.Scrollbar(frame, orient="vertical", command=canvas.yview)
-        self.lib_inner = ttk.Frame(canvas)
-        self.lib_inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        win_lib = canvas.create_window((0, 0), window=self.lib_inner, anchor="nw")
-        canvas.bind("<Configure>", lambda e, w=win_lib: canvas.itemconfigure(w, width=e.width))
-        canvas.configure(yscrollcommand=sb.set)
-        canvas.pack(side="left", fill="both", expand=True)
-        sb.pack(side="right", fill="y")
-        return f
-
-    def _on_lib_typing(self, e=None):
-        q = self.lib_entry.get().strip()
-        for w in self.lib_inner.winfo_children():
-            w.destroy()
-        if not q:
-            self.lib_state.set("边打边搜（中文/英文名）· 点一行直接查价")
-            return
-        try:
-            cands = matcher.search_items(q, 60)
-        except Exception:
-            cands = []
-        self.lib_state.set(f"找到 {len(cands)} 个 · 点一行直接查价")
-        for n in cands:
-            zh, en = n[0], n[1]
-            btn = tk.Button(self.lib_inner, text=f"{zh}    {en}", bd=0, bg="#f5f6f8",
-                            fg="#1f2937", font=("Microsoft YaHei UI", 9), anchor="w",
-                            activebackground="#eef2ff", cursor="hand2",
-                            command=lambda x=zh: self._lib_to_price(x))
-            btn.pack(fill="x", padx=2)
-
-    def _lib_to_price(self, name):
-        self.switch_tab(0)
-        self.price_entry.delete(0, "end")
-        self.price_entry.insert(0, name)
-        self.do_price()
-
     # ---------- 紫卡分析 ----------
     def build_riven_analysis_tab(self, parent):
         f = ttk.Frame(parent)
@@ -1150,6 +1567,7 @@ class App:
         ttk.Button(top, text="分析", command=self.do_riven_analyze,
                    style="Accent.TButton").pack(side="left", padx=6)
         shot_row = ttk.Frame(f); shot_row.pack(fill="x", padx=10, pady=(2, 0))
+        self._add_weapon_suggest(f, self.ra_entry, api.riven_weapons, before=shot_row)
         ttk.Button(shot_row, text="📷 截图分析", command=self.do_riven_shot).pack(side="left")
         ttk.Button(shot_row, text="📋 从剪贴板", command=self.do_riven_clip).pack(side="left", padx=6)
         ttk.Button(shot_row, text="📁 选图片", command=self.do_riven_file).pack(side="left")
@@ -1367,14 +1785,21 @@ class App:
         TYPE_ZH = {"rifle": "步枪", "shotgun": "霰弹枪", "pistol": "手枪",
                    "melee": "近战", "archgun": "档案枪"}
         type_zh = TYPE_ZH.get(rtype, rtype)
-        self.ra_state.set(f"{zh_name} 评分 {res['score']} · {res['rating']}")
+        # 市场评级（玩家买不买账，看这个）
+        try:
+            rating, rcolor, rtip, pct, rbase = api.riven_market_rating(pref or {})
+        except Exception:
+            rating, rcolor, rtip, pct, rbase = ("未知", "#6b7280", "没有行情数据", None, None)
+        state = f"{zh_name} · 市场评级 {rating}"
+        if pct is not None:
+            state += f"（超过 {pct:.0f}% 在售）"
+        self.ra_state.set(state)
         amap = {}
         try:
             for a in api.riven_attributes():
                 amap[a.get("slug")] = api.weapon_name(a)
         except Exception:
             pass
-        # 清空三列
         if not hasattr(self, "ra_cols"):
             return
         for col in self.ra_cols:
@@ -1391,32 +1816,38 @@ class App:
             tk.Label(col, text=text, bg="#ffffff", fg="#2563eb", anchor="w",
                      font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", pady=(3, 1))
 
-        # 第一列：基本信息
+        # ===== 第一列：基本信息 + 市场评级 =====
         c0 = self.ra_cols[0]
         head(c0, "基本信息")
         if getattr(self, "_last_riven_name", None):
             put(c0, f"紫卡名：{self._last_riven_name}")
         put(c0, f"武器：{zh_name}（{en_name}）")
-        put(c0, f"类型：{type_zh}（{rtype}）")
-        put(c0, f"评分：{res['score']}   评级：{res['rating']}", "#f59e0b", True, 10)
-        put(c0, f"建议：{res['advice']}", "#4b5563")
-        head(c0, "热门正面词条")
-        put(c0, "、".join(amap.get(p, p) for p in res["popular"]) or "—")
+        put(c0, f"类型：{type_zh}")
+        head(c0, "市场评级（玩家买账程度）")
+        put(c0, rating, rcolor, True, 16)
+        if pct is not None:
+            put(c0, rtip, "#374151", size=8)
+            put(c0, f"参考价 {rbase}p", "#374151", size=8)
+        else:
+            put(c0, rtip, "#9ca3af", size=8)
 
-        # 第二列：词条评价
+        # ===== 第二列：词条参考（辅助） =====
         c1 = self.ra_cols[1]
-        head(c1, "词条评价")
+        head(c1, "词条参考（辅助，不决定评级）")
         for s2, txt, sc in res["detail"]:
             color = "#16a34a" if sc > 0 else ("#dc2626" if sc < 0 else "#6b7280")
             put(c1, f"{amap.get(s2, s2)}：{txt}（{sc:+.1f}）", color)
+        put(c1, f"词条总分 {res['score']} · {res['rating']}", "#9ca3af", size=8)
+        head(c1, "热门正面词条")
+        put(c1, "、".join(amap.get(p, p) for p in res["popular"]) or "—", size=8)
 
-        # 第三列：理想负面 + 白金参考
+        # ===== 第三列：理想负面 + 白金参考 + 分析逻辑 =====
         c2 = self.ra_cols[2]
         head(c2, "理想负面词条")
         if res.get("popular_negative"):
-            put(c2, "、".join(amap.get(p, p) for p in res["popular_negative"]), wrap=205)
+            put(c2, "、".join(amap.get(p, p) for p in res["popular_negative"]), wrap=205, size=8)
         else:
-            put(c2, "—")
+            put(c2, "—", size=8)
         head(c2, "白金参考")
         if pref:
             basis = pref.get("basis")
@@ -1429,17 +1860,21 @@ class App:
             if pref.get("recommend"):
                 put(c2, f"推荐售价：{pref['recommend']}p", "#16a34a", True, 13)
             if pref.get("n_direct"):
-                put(c2, f"在售区间：{pref['buyout_min']}p ~ {pref['buyout_max']}p",
-                    "#374151", size=9)
-                put(c2, f"中位价：{pref['buyout_med']}p", "#374151", size=9)
-            if pref.get("n_bid"):
-                put(c2, f"竞拍最高出价：{pref['bid_max']}p", "#2563eb")
-            if not pref.get("n_direct") and not pref.get("n_bid"):
-                put(c2, "暂无有效报价", "#9ca3af")
+                put(c2, f"在售区间：{pref['buyout_min']}p ~ {pref['buyout_max']}p", "#374151", size=8)
+                put(c2, f"中位价：{pref['buyout_med']}p", "#374151", size=8)
+            if pref.get("weapon_med"):
+                put(c2, f"该武器紫卡中位价：{pref['weapon_med']}p（{pref.get('weapon_n', 0)} 条样本）",
+                    "#374151", size=8)
             if basis != "exact":
-                put(c2, "⚠ 无完全同词条，已按相似行情估算", "#dc2626", size=8)
+                put(c2, "⚠ 无完全同词条，按相似行情估算", "#dc2626", size=8)
         else:
-            put(c2, "暂无该武器紫卡在售数据", "#9ca3af")
+            put(c2, "暂无该武器紫卡在售数据", "#9ca3af", size=8)
+        head(c2, "分析逻辑")
+        put(c2, "① 搜同武器紫卡在售行情（warframe.market 拍卖）", "#6b7280", size=8)
+        put(c2, "② 优先同正面+同负面词条，不够再放宽到同正面/同武器", "#6b7280", size=8)
+        put(c2, "③ 取一口价中位数作为这张卡的参考价", "#6b7280", size=8)
+        put(c2, "④ 看参考价超过该武器多少比例的在售紫卡 → 评级", "#6b7280", size=8)
+        put(c2, "⑤ ≥97% 顶级 / ≥85% 高端 / ≥60% 中上 / ≥30% 普通 / 其余冷门", "#6b7280", size=8)
 
     # ---------- 商人 ----------
     def build_vendor_tab(self, parent):
@@ -1447,7 +1882,9 @@ class App:
         bar = ttk.Frame(f); bar.pack(fill="x", padx=10, pady=(10, 2))
         ttk.Button(bar, text="刷新商人", command=self.do_vendor_refresh,
                    style="Accent.TButton").pack(side="left")
-        self.vendor_state = tk.StringVar(value="点「刷新商人」加载（查市场价约需 10 秒）")
+        ttk.Button(bar, text="更新数据", command=self.do_update_data).pack(side="left", padx=6)
+        self.vendor_state = tk.StringVar(value="自动加载中…（查市场价约需 10 秒）")
+        self.root.after(1200, self.do_vendor_refresh)
         tk.Label(bar, textvariable=self.vendor_state, bg="#f5f6f8", fg="#9ca3af",
                  font=("Microsoft YaHei UI", 9)).pack(side="left", padx=10)
         frame = ttk.Frame(f); frame.pack(fill="both", expand=True, padx=10, pady=(4, 8))
@@ -1461,6 +1898,22 @@ class App:
         canvas.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         return f
+
+    def do_update_data(self):
+        self.vendor_state.set("正在更新数据（中文名 + 物品表）…")
+
+        def prog(msg):
+            self.root.after(0, lambda m=msg: self.vendor_state.set(m))
+
+        def work():
+            try:
+                n, okf, badf = datasync.update_all(progress=prog)
+                msg = f"数据已更新：{n} 条中文名（成功 {okf} 个文件，失败 {badf} 个）"
+                self.root.after(0, lambda: self.vendor_state.set(msg))
+                config.log.info(msg)
+            except Exception as e:
+                self.root.after(0, lambda: self.vendor_state.set(f"更新失败：{e}"))
+        threading.Thread(target=work, daemon=True).start()
 
     def do_vendor_refresh(self):
         self.vendor_state.set("加载中…（查市场价约 10 秒）")
@@ -1527,10 +1980,23 @@ class App:
             if baro["status"] == "已到达":
                 b = card(f"🌌  虚空商人（Baro）· 剩余 {baro['left']}", "#7c3aed")
                 col_head(b)
-                for it in baro.get("items") or []:
+                items = list(baro.get("items") or [])
+
+                def _ratio(it):
+                    mp = it.get("market")
+                    dc = it.get("ducats") or 1
+                    return (mp or 0) / max(1, dc)
+
+                items.sort(key=lambda x: -_ratio(x))
+                tk.Label(b, text="按「1 杜卡德换多少白金」从高到低排（越靠前越值得买）",
+                         bg="#ffffff", fg="#9ca3af",
+                         font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(0, 2))
+                for it in items:
                     cost = f"{it.get('ducats')}杜卡德 + {it.get('credits')}信用"
                     mp = it.get("market")
-                    self._vendor_row(b, it.get("name") or "?", cost,
+                    ratio = f"{_ratio(it):.2f}p/杜卡德" if mp else ""
+                    self._vendor_row(b, it.get("name") or "?",
+                                     cost + (f"（{ratio}）" if ratio else ""),
                                      f"{mp}p" if mp else "—",
                                      it.get("judge") or "", it.get("color") or "#6b7280")
                 if not baro.get("items"):
@@ -1615,14 +2081,36 @@ class App:
         vz = d.get("varzia")
         b = card(f"🏛  瓦兹娅（Prime Vault）· 剩余 {vz['left']}" if vz else "🏛  瓦兹娅（Prime Vault）", "#f59e0b")
         if vz and vz.get("items"):
+            def _vz_group(it):
+                nm = it.get("name") or ""
+                if "遗物" in nm:
+                    return 0
+                if "一套" in nm or "Prime" in nm and ("蓝图" in nm or "部件" in nm):
+                    return 1
+                if "包" in nm:
+                    return 3
+                return 2
+
+            groups = {0: [], 1: [], 2: [], 3: []}
             for it in vz["items"]:
-                row = tk.Frame(b, bg="#ffffff")
-                row.pack(fill="x", pady=1)
-                row.columnconfigure(0, weight=1)
-                tk.Label(row, text=it.get("name") or "?", bg="#ffffff", fg="#1f2937",
-                         anchor="w", font=("Microsoft YaHei UI", 9)).grid(row=0, column=0, sticky="w")
-                tk.Label(row, text=f"{it.get('price')} 白金", bg="#ffffff", fg="#6b7280",
-                         anchor="e", font=("Microsoft YaHei UI", 9)).grid(row=0, column=1, sticky="e")
+                groups[_vz_group(it)].append(it)
+            titles = {0: "虚空遗物（精华）", 1: "Prime 战甲/武器", 2: "其他", 3: "礼包"}
+            for g in (0, 1, 2, 3):
+                if not groups[g]:
+                    continue
+                tk.Label(b, text=f"── {titles[g]} ──", bg="#ffffff", fg="#f59e0b",
+                         font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", pady=(6, 2))
+                for it in groups[g]:
+                    row = tk.Frame(b, bg="#ffffff")
+                    row.pack(fill="x", pady=1)
+                    row.columnconfigure(0, weight=1)
+                    tk.Label(row, text=it.get("name") or "?", bg="#ffffff", fg="#1f2937",
+                             anchor="w", font=("Microsoft YaHei UI", 9)).grid(row=0, column=0, sticky="w")
+                    _cur = it.get("currency") or "白金"
+                    _pr = it.get("price")
+                    _price_txt = f"{_pr} {_cur}" if _pr is not None else "-"
+                    tk.Label(row, text=_price_txt, bg="#ffffff", fg="#6b7280",
+                             anchor="e", font=("Microsoft YaHei UI", 9)).grid(row=0, column=1, sticky="e")
         else:
             tk.Label(b, text="暂无商品", bg="#ffffff", fg="#9ca3af",
                      font=("Microsoft YaHei UI", 9)).pack(anchor="w")
@@ -1728,6 +2216,7 @@ class App:
         self.root.after(mins * 60 * 1000, self.run_auto)
 
     def do_price(self):
+        self._price_rank = None
         name = self.price_entry.get().strip()
         if not name:
             messagebox.showwarning("提示", "请输入物品名"); return
@@ -1743,18 +2232,7 @@ class App:
                         disp = ((m[4] if api.LANG == "en" else m[3]) or m[3] or m[4])
                 except Exception:
                     pass
-                def v(x):
-                    return x if x is not None else "无"
-                lines = [f"物品：{disp}", f"链接：{info['slug']}", "",
-                         f"价格来源：{info['basis']}卖家（{info['n_basis']} 个）",
-                         f"最低卖价：{v(info['min_sell'])} 白金",
-                         f"平均卖价：{v(info['avg_sell'])} 白金",
-                         f"最高卖价：{v(info['max_sell'])} 白金",
-                         f"卖单总数：{info['n_sell']} 个",
-                         f"最高买价：{v(info['min_buy'])} 白金",
-                         "", "提示：上架价建议 = 最低卖价 - 1（更好卖）",
-                         "※ 价格优先按「游戏中」卖家，没有才降级到在线/全部"]
-                self._set_text("\n".join(lines))
+                self.root.after(0, lambda: self._render_price_info(disp, info))
                 config.log.info("查价 %s: 低%s" % (info["slug"], info["min_sell"]))
                 en = info["slug"].replace("_", " ").title()
                 try:
@@ -1764,18 +2242,22 @@ class App:
                 except Exception:
                     pass
                 self.root.after(0, lambda s=info["slug"], e=en: self._show_price_orders(s, e))
-                self.status.set("完成")
-            except Exception as e:
-                lines = [f"查询失败：{e}", ""]
                 try:
-                    sug = matcher.suggest(name, 5)
-                    if sug:
-                        lines.append("你是不是想找（把名字填进输入框再查一次）：")
-                        for r, zh, en in sug:
-                            lines.append(f"  · {zh}    （{en}）")
+                    rk = info.get("ranks") or []
+                    if len(rk) > 1 and info.get("rank") is None:
+                        self.root.after(0, lambda ii=info: self._render_rank_buttons(ii))
+                    else:
+                        self.root.after(0, lambda: [w.destroy() for w in self.rank_frame.winfo_children()])
                 except Exception:
                     pass
-                self._set_text("\n".join(lines))
+                self.status.set("完成")
+            except Exception as e:
+                sug = None
+                try:
+                    sug = matcher.suggest(name, 5)
+                except Exception:
+                    pass
+                self.root.after(0, lambda: self._price_error(f"查询失败：{e}", sug))
                 self.status.set("失败")
         threading.Thread(target=work, daemon=True).start()
 
@@ -1793,8 +2275,20 @@ class App:
                 m = matcher._best_for(name)
             except Exception:
                 pass
+            maxr = 0
+            try:
+                if m:
+                    maxr = matcher.max_rank(m[1])
+            except Exception:
+                maxr = 0
+            rk = None
+            try:
+                if maxr > 0:
+                    rk = min(int(self.list_rank.get() or 0), maxr)
+            except Exception:
+                rk = 0 if maxr > 0 else None
             if m and m[2]:
-                ok, oid = api.create_order(m[2], int(price), int(qty))
+                ok, oid = api.create_order(m[2], int(price), int(qty), rk)
                 msg = oid
             else:
                 ok, msg = False, '未找到该物品ID，无法快速上架'
@@ -1807,7 +2301,13 @@ class App:
         f = ttk.Frame(parent)
         ttk.Label(f, text="① 打开游戏并停留在仓库/背包界面\n② 点下面的按钮，自动截图识别物品、查价、批量上架").pack(anchor="w", padx=10, pady=8)
         self.shot_btn = ttk.Button(f, text="截图识别 + 批量上架", command=self.do_shot, style="Accent.TButton")
-        self.shot_btn.pack(pady=8)
+        self.shot_btn.pack(pady=(8, 2))
+        row = ttk.Frame(f)
+        row.pack(pady=(0, 6))
+        ttk.Button(row, text="📁 选图片识别", command=self.do_shot_file).pack(side="left", padx=4)
+        ttk.Button(row, text="📋 从剪贴板识别", command=self.do_shot_clip).pack(side="left", padx=4)
+        tk.Label(f, text="也可以直接选本地截图 / 剪贴板图片（先在游戏里截图）", bg="#f5f6f8",
+                 fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack()
         tk.Label(f, text="识别结果", bg="#f5f6f8", fg="#374151",
                  font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", padx=10)
         self.shot_result = tk.Text(f, height=13, font=("Microsoft YaHei UI", 10), state="disabled",
@@ -1820,6 +2320,36 @@ class App:
         self.root.iconify()
         self.status.set("1 秒后自动截图，请保持游戏在仓库界面")
         self.root.after(900, self._capture_for_select)
+
+    def do_shot_file(self):
+        """用户自选本地截图 → 框选识别"""
+        from tkinter import filedialog
+        from PIL import Image
+        fp = filedialog.askopenfilename(
+            title="选择游戏截图",
+            filetypes=[("图片", "*.png *.jpg *.jpeg *.bmp"), ("所有文件", "*.*")])
+        if not fp:
+            return
+        try:
+            img = Image.open(fp).convert("RGB")
+        except Exception as e:
+            messagebox.showwarning("提示", f"打不开这张图片：{e}")
+            return
+        self.root.deiconify()
+        self._region_select(img)
+
+    def do_shot_clip(self):
+        """从剪贴板取图 → 框选识别"""
+        from PIL import ImageGrab
+        try:
+            img = ImageGrab.grabclipboard()
+        except Exception:
+            img = None
+        if img is None or not hasattr(img, "width"):
+            messagebox.showinfo("提示", "剪贴板里没有图片\n先在游戏里用 Win+Shift+S 截图，再点这里")
+            return
+        self.root.deiconify()
+        self._region_select(img)
 
     def _capture_for_select(self):
         self.status.set("正在截图...")
@@ -1852,7 +2382,7 @@ class App:
         win.title("核对价格并上架")
         win.geometry("780x560")
         win.attributes('-topmost', True)
-        ttk.Label(win, text="勾选要上架的物品；上架价可直接改（默认 = 市场最低价 - 1）").pack(anchor="w", padx=10, pady=6)
+        ttk.Label(win, text="勾选要上架的物品；上架价默认 = 市场最低价，可直接改，也可用下方按钮批量调价").pack(anchor="w", padx=10, pady=6)
         frame = ttk.Frame(win); frame.pack(fill="both", expand=True, padx=10)
         canvas = tk.Canvas(frame, highlightthickness=0)
         sb = ttk.Scrollbar(frame, orient="vertical", command=canvas.yview)
@@ -1870,6 +2400,9 @@ class App:
         ttk.Label(inner, text="最高", width=7).grid(row=0, column=4)
         ttk.Label(inner, text="上架价", width=8).grid(row=0, column=5)
         ttk.Label(inner, text="来源", width=6).grid(row=0, column=6)
+        ttk.Label(inner, text="杜卡德", width=7).grid(row=0, column=7)
+        ttk.Label(inner, text="性价比", width=8).grid(row=0, column=8)
+        ttk.Label(inner, text="识别原文", width=24).grid(row=0, column=9, sticky="w")
         rows = []
         def show(v):
             return str(v) if v is not None else "-"
@@ -1883,6 +2416,18 @@ class App:
             ttk.Label(inner, text=show(it.get("max_sell")), width=7).grid(row=i, column=4)
             ttk.Entry(inner, textvariable=price_var, width=8).grid(row=i, column=5)
             ttk.Label(inner, text=it.get("basis", ""), width=6).grid(row=i, column=6)
+            duc = it.get("ducats")
+            dname = f"{duc}" if duc else "-"
+            ratio_txt = "-"
+            if duc and it.get("suggest"):
+                try:
+                    ratio_txt = f"1:{int(duc) / max(1, int(it['suggest'])):.0f}"
+                except Exception:
+                    ratio_txt = "-"
+            ttk.Label(inner, text=dname, width=7).grid(row=i, column=7)
+            ttk.Label(inner, text=ratio_txt, width=8).grid(row=i, column=8)
+            ttk.Label(inner, text=(it.get("line") or "")[:28], width=24, anchor="w",
+                      foreground="#9ca3af").grid(row=i, column=9, sticky="w")
             rows.append((it, var, price_var))
 
         def do_list(only_checked):
@@ -1906,7 +2451,8 @@ class App:
                 for i, (it, price) in enumerate(chosen, 1):
                     self.root.after(0, lambda i=i, it=it, price=price: self.status.set(
                         f"正在上架 {i}/{len(chosen)}：{it['name']} @ {price} 白金"))
-                    ok, _ = api.create_order(it["item_id"], price, 1)
+                    mr = int(it.get("max_rank") or 0)
+                    ok, _ = api.create_order(it["item_id"], price, 1, mr if mr > 0 else None)
                     if ok:
                         ok_n += 1
                     time.sleep(0.2)
@@ -1914,11 +2460,38 @@ class App:
                     f"上架完成：成功 {ok_n}/{len(chosen)} 个（价格已按你填的）"))
             threading.Thread(target=run, daemon=True).start()
 
-        btns = ttk.Frame(win); btns.pack(pady=8)
+        def set_prices(subset, fn):
+            for it, var, pv in subset:
+                try:
+                    cur = int(pv.get() or 0)
+                except Exception:
+                    cur = 0
+                new = fn(it, cur)
+                if new:
+                    pv.set(str(max(1, int(new))))
+
+        def checked_rows():
+            return [r for r in rows if r[1].get()]
+
+        pbar = ttk.Frame(win); pbar.pack(pady=(8, 2))
+        ttk.Label(pbar, text="调价：").pack(side="left", padx=(0, 4))
+        ttk.Button(pbar, text="全部=最低价",
+                   command=lambda: set_prices(rows, lambda it, c: it.get("min_sell"))).pack(side="left", padx=3)
+        ttk.Button(pbar, text="选中=最低价",
+                   command=lambda: set_prices(checked_rows(), lambda it, c: it.get("min_sell"))).pack(side="left", padx=3)
+        ttk.Button(pbar, text="选中 -1",
+                   command=lambda: set_prices(checked_rows(), lambda it, c: c - 1)).pack(side="left", padx=3)
+        ttk.Button(pbar, text="全部 -1",
+                   command=lambda: set_prices(rows, lambda it, c: c - 1)).pack(side="left", padx=3)
+        ttk.Button(pbar, text="选中 +1",
+                   command=lambda: set_prices(checked_rows(), lambda it, c: c + 1)).pack(side="left", padx=3)
+
+        btns = ttk.Frame(win); btns.pack(pady=(2, 8))
         ttk.Button(btns, text="全选", command=lambda: [v.set(True) for _, v, _ in rows]).pack(side="left", padx=4)
         ttk.Button(btns, text="全不选", command=lambda: [v.set(False) for _, v, _ in rows]).pack(side="left", padx=4)
         ttk.Button(btns, text="一键上架全部", command=lambda: do_list(False)).pack(side="left", padx=4)
         ttk.Button(btns, text="上架所选", command=lambda: do_list(True)).pack(side="left", padx=4)
+        ttk.Button(btns, text="重新框选", command=lambda: (win.destroy(), self.do_shot())).pack(side="left", padx=4)
         ttk.Button(btns, text="取消", command=win.destroy).pack(side="left", padx=4)
 
     def _set_shot(self, s):
@@ -1927,14 +2500,16 @@ class App:
         self.shot_result.insert("1.0", s)
         self.shot_result.config(state="disabled")
 
-    def _set_text(self, s):
-        self.price_result.config(state="normal")
-        self.price_result.delete("1.0", "end")
-        self.price_result.insert("1.0", s)
-        n = max(3, min(16, len(s.splitlines())))
-        self.price_result.config(state="disabled", height=n)
 
 if __name__ == "__main__":
+    # 4K / 高 DPI 适配：按物理像素工作，否则截图和框选会错位、截不全
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)   # PER_MONITOR_AWARE
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
     root = tk.Tk()
     App(root)
     root.mainloop()
