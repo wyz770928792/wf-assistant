@@ -37,10 +37,120 @@ def _specials(tail):
     return tail
 
 
+_REF_ZH = None
+
+
+_ZH_MAP = None
+
+
+def _load_zh():
+    """加载官方中文导出（uniqueName → 中文名），首次调用时读文件"""
+    global _ZH_MAP
+    if _ZH_MAP is not None:
+        return _ZH_MAP
+    _ZH_MAP = {}
+    import sys
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    # 优先用「更新数据」下载回来的版本，其次用程序自带的
+    cands = [
+        os.path.join(os.path.expandvars(r"%LOCALAPPDATA%"), "WF助手", "data_zh.json"),
+        os.path.join(base, "data_zh.json"),
+    ]
+    for fp in cands:
+        try:
+            with open(fp, encoding="utf-8") as f:
+                d = json.load(f)
+            if d:
+                _ZH_MAP = d
+                break
+        except Exception:
+            continue
+    return _ZH_MAP
+
+
+# 常见但 WM 没有的物品（路径尾名 → 中文）
+_EXTRA_ZH = {
+    "UtilityUnlocker": "战甲特殊功能槽连接器",
+    "WeaponUtilityUnlocker": "武器特殊功能槽连接器",
+    "OrokinCatalyst": "奥罗金催化剂",
+    "OrokinReactor": "奥罗金反应堆",
+    "FormaBlueprint": "Forma 蓝图",
+    "ExilusAdapter": "特殊功能槽连接器",
+}
+
+# 虚空遗物纪元
+RELIC_ERAS = {"T1": "古纪", "T2": "前纪", "T3": "中纪",
+              "T4": "后纪", "T5": "安魂", "T6": "全能"}
+
+
+def _relic_name(path):
+    """虚空遗物路径 → 'T1 古纪 虚空遗物（A 组）'"""
+    tail = (path or "").rsplit("/", 1)[-1]
+    m = re.match(r"^(T\d)(?:Void)?Projection(.*)$", tail)
+    if not m:
+        return None
+    tier, rest = m.groups()
+    era = RELIC_ERAS.get(tier, tier)
+    vm = re.search(r"Vault([A-Z])", rest)
+    vault = f"（{vm.group(1)} 组）" if vm else ""
+    return f"{tier} {era} 虚空遗物{vault}"
+
+
+def _ref_zh():
+    """游戏路径 → 中文名（来自 WM 物品的 gameRef）"""
+    global _REF_ZH
+    if _REF_ZH is not None:
+        return _REF_ZH
+    _REF_ZH = {}
+    try:
+        import match as _m
+        _REF_ZH = _m.game_ref_map()
+    except Exception:
+        pass
+    return _REF_ZH
+
+
 def item_name(path):
-    """内部路径 → 物品名；找不到就按礼包规则美化"""
+    """内部路径 → 物品名；优先中文（WM gameRef 映射），其次英文表/礼包规则"""
     if not path:
         return None
+    # ⓪ 官方中文导出（最全，覆盖所有游戏物品）
+    try:
+        zh_map = _load_zh()
+        if zh_map:
+            cands = [path]
+            n1 = path
+            for seg in ("/Types/Game/StoreItems/", "/Types/Game/", "/StoreItems/"):
+                n1 = n1.replace(seg, "/")
+            if n1 != path:
+                cands.append(n1)
+            alt = path.replace("/StoreItems", "")
+            if alt not in cands:
+                cands.append(alt)
+            for c in cands:
+                if c in zh_map:
+                    return zh_map[c]
+    except Exception:
+        pass
+    # ① 虚空遗物 / 特殊物品
+    relic = _relic_name(path)
+    if relic:
+        return relic
+    tail0 = path.rsplit("/", 1)[-1]
+    if tail0 in _EXTRA_ZH:
+        return _EXTRA_ZH[tail0]
+    # ① 中文优先：WM 物品的 gameRef 映射（先归一化 Baro 的 /Types/Game/StoreItems 前缀）
+    try:
+        refs = _ref_zh()
+        norm = path
+        for seg in ("/Types/Game/StoreItems/", "/Types/Game/", "/StoreItems/"):
+            norm = norm.replace(seg, "/")
+        for cand in (path, path.replace("/StoreItems", ""), norm,
+                     norm.replace("/Types/Game/", "/")):
+            if cand in refs:
+                return refs[cand]
+    except Exception:
+        pass
     d = _load_items()
     if path in d:
         return d[path]
@@ -51,8 +161,20 @@ def item_name(path):
     for k, v in d.items():
         if k.endswith("/" + tail):
             return v
+    # 尾名转 slug 查 WM 中文名（PrimedContinuity → primed_continuity → 持久力 Prime）
+    try:
+        import match as _m
+        slug = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", tail).lower()
+        meta = _m.item_meta(slug)
+        if meta and meta[0]:
+            return meta[0]
+    except Exception:
+        pass
     if tail.startswith("MPV"):
-        return _specials(tail[3:])
+        s = _specials(tail[3:])
+        if s == tail[3:]:
+            s = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", s)
+        return s
     out = _specials(tail)
     # 未匹配到的名字：拆驼峰（SevagothPrime → Sevagoth Prime）
     if out == tail:
@@ -262,9 +384,16 @@ def fetch(with_price=True):
             continue
         items = []
         for m in (vt.get("Manifest") or []):
+            pp = m.get("PrimePrice")
+            rp = m.get("RegularPrice")
+            if pp is not None:
+                price, cur = pp, "御品"
+            else:
+                price, cur = rp, "精华"
             items.append({
                 "name": item_name(m.get("ItemType")),
-                "price": m.get("PrimePrice") or m.get("RegularPrice"),
+                "price": price,
+                "currency": cur,
                 "path": m.get("ItemType"),
             })
         out["varzia"] = {"left": _remain(exp), "items": items}
