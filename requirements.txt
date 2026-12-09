@@ -1,4 +1,4 @@
-# 运行依赖（Python 3.10+）
+﻿# 运行依赖（Python 3.10+）
 requests==2.34.2
 Pillow==12.3.0
 numpy==2.5.5
@@ -13,3 +13,4 @@ winsdk==1.0.0b10
 
 # 打包（可选，仅构建 exe 时需要）
 pyinstaller==6.22.3
+cryptography
