@@ -230,7 +230,8 @@ def fetch():
         mt = mission_name(f.get("MissionType"))
         left = _remain(_ts(f.get("Expiry")))
         out["fissures"].append({"tier": tier, "mission": mt, "left": left,
-                                "place": node_label(f.get("Node", ""))})
+                                "place": node_label(f.get("Node", "")),
+                                "hard": bool(f.get("Hard"))})
 
     out["invasion"] = len(d.get("Invasions") or [])
 
