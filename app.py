@@ -11,6 +11,7 @@ import api
 import auth
 import datasync
 import batch
+import bounty
 import config
 import match as matcher
 
@@ -248,6 +249,7 @@ class App:
             ("玄骸搜索", self.build_lich_tab, 2),
             ("紫卡分析", self.build_riven_analysis_tab, 2),
             ("世界状态", self.build_world_tab, 2),
+            ("赏金", self.build_bounty_tab, 2),
             ("商人", self.build_vendor_tab, 2),
         ]
         for i, (name, builder, row) in enumerate(tabs):
@@ -1424,6 +1426,105 @@ class App:
         sb.pack(side="right", fill="y")
         self.root.after(600, self.do_world_refresh)
         return f
+
+    # ---------- 赏金 ----------
+    def build_bounty_tab(self, parent):
+        f = ttk.Frame(parent)
+        bar = ttk.Frame(f)
+        bar.pack(fill="x", padx=10, pady=(10, 2))
+        ttk.Button(bar, text="刷新赏金", command=self.do_bounty_refresh,
+                   style="Accent.TButton").pack(side="left")
+        self.bounty_state = tk.StringVar(value="点「刷新赏金」加载（各世界赏金与轮次奖励）")
+        tk.Label(bar, textvariable=self.bounty_state, bg="#f5f6f8", fg="#9ca3af",
+                 font=("Microsoft YaHei UI", 9)).pack(side="left", padx=10)
+        frame = ttk.Frame(f)
+        frame.pack(fill="both", expand=True, padx=10, pady=(4, 8))
+        canvas = tk.Canvas(frame, highlightthickness=0, bg="#f5f6f8")
+        sb = ttk.Scrollbar(frame, orient="vertical", command=canvas.yview)
+        self.bounty_inner = ttk.Frame(canvas)
+        self.bounty_inner.bind("<Configure>",
+                               lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        win_b = canvas.create_window((0, 0), window=self.bounty_inner, anchor="nw")
+        canvas.bind("<Configure>", lambda e, w=win_b: canvas.itemconfigure(w, width=e.width))
+        canvas.configure(yscrollcommand=sb.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.root.after(800, self.do_bounty_refresh)
+        return f
+
+    def do_bounty_refresh(self):
+        self.bounty_state.set("加载中...")
+
+        def work():
+            try:
+                d = bounty.fetch()
+            except Exception as e:
+                d = {"worlds": [], "error": str(e)}
+            self.root.after(0, lambda: self._show_bounty(d))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_bounty(self, d):
+        for w in self.bounty_inner.winfo_children():
+            w.destroy()
+        if d.get("error"):
+            self.bounty_state.set("加载失败")
+            tk.Label(self.bounty_inner, text="加载失败：" + d["error"], bg="#f5f6f8",
+                     fg="#dc2626", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+            return
+        worlds = d.get("worlds") or []
+        self.bounty_state.set("已更新")
+        if not worlds:
+            tk.Label(self.bounty_inner, text="暂无赏金数据", bg="#f5f6f8",
+                     fg="#9ca3af", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+            return
+
+        def card(title, color="#1f2937"):
+            outer = tk.Frame(self.bounty_inner, bg="#ffffff", highlightthickness=1,
+                             highlightbackground="#e5e7eb")
+            outer.pack(fill="x", pady=5, padx=2)
+            head = tk.Frame(outer, bg="#ffffff")
+            head.pack(fill="x", padx=12, pady=(7, 3))
+            tk.Label(head, text=title, bg="#ffffff", fg=color,
+                     font=("Microsoft YaHei UI", 10, "bold")).pack(side="left")
+            body = tk.Frame(outer, bg="#ffffff")
+            body.pack(fill="x", padx=12, pady=(0, 8))
+            return body
+
+        for w in worlds:
+            body = card(f"🏜  {w['name']} · 轮换剩余 {w['left']}", "#b45309")
+            if not w.get("has_data"):
+                tk.Label(body, text="该世界赏金数据暂未收录（等待官方掉落表更新）",
+                         bg="#ffffff", fg="#9ca3af",
+                         font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+                continue
+            jobs = w.get("jobs") or []
+            if not jobs:
+                tk.Label(body, text="当前没有赏金任务", bg="#ffffff", fg="#9ca3af",
+                         font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+                continue
+            for j in jobs:
+                row = tk.Frame(body, bg="#ffffff")
+                row.pack(fill="x", pady=(4, 0))
+                lv = j.get("levels") or "?"
+                rot = j.get("rotation")
+                title = f"{lv} 级" + (f" · {rot} 轮" if rot else "")
+                tk.Label(row, text=title, bg="#ffffff", fg="#dc2626", anchor="w",
+                         font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w")
+                rewards = j.get("rewards") or []
+                if not rewards:
+                    tk.Label(body, text="奖励表未缓存", bg="#ffffff", fg="#9ca3af",
+                             font=("Microsoft YaHei UI", 8)).pack(anchor="w")
+                    continue
+                parts = []
+                for it in rewards[:10]:
+                    n = it.get("n") or "?"
+                    p2 = it.get("p")
+                    parts.append(f"{n}({p2}%)" if p2 is not None else n)
+                more = f" 等 {len(rewards)} 件" if len(rewards) > 10 else ""
+                tk.Label(body, text="奖励：" + "、".join(parts) + more, bg="#ffffff",
+                         fg="#374151", anchor="w", justify="left",
+                         wraplength=700,
+                         font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=(12, 0))
 
     def do_world_refresh(self):
         self.world_state.set("加载中...")
