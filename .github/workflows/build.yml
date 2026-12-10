@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: '版本号（例如 v1.1.0）'
+        description: '版本号（例如 v1.2.0）'
         required: false
-        default: 'v1.1.0'
+        default: 'v1.2.0'
 
 permissions:
   contents: write
@@ -38,6 +38,8 @@ jobs:
             --add-data "data_items.json;." `
             --add-data "data_zh.json;." `
             --add-data "data_ducats.json;." `
+            --add-data "data_bounty.json;." `
+            --add-data "data_en2zh.json;." `
             --collect-all winsdk `
             --collect-all rapidocr_onnxruntime `
             --collect-all onnxruntime `
@@ -76,14 +78,14 @@ jobs:
             - **安装版（推荐）**：`WF-Assistant-Setup-*.exe`
             - **绿色版**：`WF-Assistant.exe`
 
-            ## v1.1.0 更新
+            ## v1.2.0 更新（适配 Warframe: Tau）
 
-            - 修复手动上架（mod/赋能需等级）、查价支持等级切换
-            - 自动跟价防「1p 害人」；4K/高 DPI 适配
-            - 截图上架支持选图片/剪贴板、识别防误、杜卡德性价比
-            - 紫卡分析改为市场评级；武器搜索模糊匹配
-            - 商人商品全中文（官方导出 17811 条）+ 数据一键更新
-            - 世界状态标注钢铁裂隙（仲裁字段官方已移除）
+            - 🆕 **新增「赏金」页面**：地球/金星/火卫二/实验室/霍勒维亚/扎里曼
+              - 当前各档位赏金（等级 + 轮次 + 轮换倒计时）
+              - 当前轮次的奖励池（物品 + 概率，全中文）
+            - ✅ 物品中文名更新到 18,365 条（含 Tau 新物品）
+            - ℹ 融城（Tau）赏金：官方掉落表暂未收录，等数据更新
+            - ℹ 仲裁：官方 worldState 已移除该字段
           files: |
             dist/WF-Assistant.exe
             dist/WF-Assistant-Setup-*.exe
