@@ -7,7 +7,7 @@ CONFIG_DIR = os.path.join(os.path.expandvars(r"%LOCALAPPDATA%"), "WF助手")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 LOG_FILE = os.path.join(CONFIG_DIR, "app.log")
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 AUTHOR = "wyz770928792"
 # 发布到 GitHub 后填仓库名，例如 "yourname/wf-assistant"；留空则不检查更新
 REPO = "wyz770928792/wf-assistant"
