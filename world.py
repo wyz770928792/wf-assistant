@@ -47,12 +47,27 @@ def _load_nodes():
         return _NODES
     try:
         import json, os
-        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data_nodes.json")
-        with open(p, "r", encoding="utf-8-sig") as fp:
-            _NODES = json.load(fp)
+        # 优先用自动更新过的数据（%LOCALAPPDATA%\WF助手\data_nodes.json）
+        cands = [
+            os.path.join(os.path.expandvars(r"%LOCALAPPDATA%"), "WF助手", "data_nodes.json"),
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "data_nodes.json"),
+        ]
+        for p in cands:
+            try:
+                with open(p, "r", encoding="utf-8-sig") as fp:
+                    _NODES = json.load(fp)
+                if _NODES:
+                    break
+            except Exception:
+                continue
     except Exception:
         _NODES = {}
     return _NODES
+
+
+def reset_cache():
+    global _NODES
+    _NODES = {}
 
 
 def node_label(node_id):
