@@ -56,19 +56,79 @@ ALIASES = {
     "猎手": "ivara",
     "蝶妹": "titania",
     "林波": "limbo",
+    # —— 新战甲/更多俗称 ——
+    "刀哥": "kullervo", "库勒沃": "kullervo",
+    "陀螺": "gyre", "旋风": "gyre",
+    "狼妹": "voruna", "沃鲁娜": "voruna",
+    "但丁": "dante",
+    "武僧": "baruuk", "和尚": "baruuk",
+    "蛆甲": "nidus", "蛆": "nidus",
+    "音女": "octavia", "音甲": "octavia",
+    "滑板妹": "yareli", "雅雷利": "yareli",
+    "船长": "sevagoth", "塞瓦格斯": "sevagoth",
+    "胖子": "grendel", "格雷德尔": "grendel",
+    "海德林": "hildryn",
+    "水晶": "citrine", "晶石": "citrine",
+    "石头人": "qorvex",
+    "卡利班": "caliban",
+    "翡翠": "jade", "杰德": "jade",
+    "达加斯": "dagath",
+    "扎库": "xaku", "虚空甲": "xaku",
+    "斯巴达": "styanax",
+    "拉沃斯": "lavos",
+    "女妖": "banshee",
+    "蜘蛛": "khora",
+    "鲨鱼": "hydroid",
+    "大锤": "rhino",
+    "飞刀": "ash",
+    "铁皮": "valkyr",
+    "地狱火": "ember",
+    "霓虹": "gauss",
+    "剑圣": "kullervo",
+    "小丑": "mirage",
+    "女坦": "hildryn",
+    "男爵": "chroma",
+    "大树": "oberon", "德鲁伊": "oberon",
+    "泥人": "atlas",
+    "蛇女": "ivara",
+    "夜神": "wisp", "幽灵女": "wisp",
+    "战神": "garuda",
+    "恶魔": "revenant", "吸血鬼": "revenant",
+    "天使": "trinity", "奶爸": "trinity",
+    "雷神": "volt",
+    "冰霜": "frost",
+    "火焰": "ember",
+    "磁力女": "mag",
+    "幻影女": "mirage",
+    "毒蛇": "saryn",
+    "白骨": "nekros",
 }
 
 
 def apply_aliases(text):
     """把中文昵称替换成英文名，便于匹配。
-    单字昵称（冰/火/电…）只在短输入时替换，避免破坏完整物品名。"""
+
+    规则（避免破坏完整物品名）：
+    - 只对短查询（≤4 个字）做别名替换；完整物品名（如"冰霜夜灵之触"）原样返回
+    - 先整句匹配别名（长别名优先），其次允许"别名+后缀"（如"诺娃p"）
+    """
     t = (text or "").strip()
-    short = len(_norm(t)) <= 8
-    for cn, en in ALIASES.items():
-        if cn in t:
-            if len(cn) == 1 and not short:
-                continue
-            t = t.replace(cn, " " + en + " ")
+    if not t:
+        return t
+    tn = _norm(t)
+    if len(tn) > 4:
+        return t
+    aliases = sorted(ALIASES.items(), key=lambda kv: -len(_norm(kv[0])))
+    for cn, en in aliases:
+        if tn == _norm(cn):
+            return en
+    for cn, en in aliases:
+        if len(_norm(cn)) >= 2 and tn.startswith(_norm(cn)):
+            # 只有后缀是少量英文字母/数字时才替换（如 "诺娃p"），
+            # 避免把"冰霜短枪"这类官方名改坏
+            tail = t[len(cn):].strip()
+            if tail and len(tail) <= 3 and all(c.isascii() and (c.isalnum() or c in " ") for c in tail):
+                return en + tail
     return t
 
 
@@ -94,6 +154,30 @@ def search_items(text, limit=8):
         out.append((zh, en, slug))
         if len(out) >= limit:
             break
+    # 模糊兜底（前缀/包含没搜到时，按相似度补足）
+    # 但如果输入是俗称别名（如"咖喱"=Excalibur 不可交易），没有匹配就别硬凑噪声
+    _alias_used = apply_aliases(text) != text
+    if _alias_used and not out:
+        return []
+    if len(out) < limit and not _alias_used:
+        scored = []
+        for k, (slug, iid, zh, en, _mr, _ref) in items.items():
+            if slug in seen:
+                continue
+            name_zh = zh or en or slug
+            name_en = en or zh or slug
+            r = max(difflib.SequenceMatcher(None, t, _norm(name_zh)).ratio(),
+                    difflib.SequenceMatcher(None, t, _norm(name_en)).ratio())
+            if r >= 0.5:
+                scored.append((r, name_zh, name_en, slug))
+        scored.sort(key=lambda x: -x[0])
+        for _r, zh, en, slug in scored:
+            if slug in seen:
+                continue
+            seen.add(slug)
+            out.append((zh, en, slug))
+            if len(out) >= limit:
+                break
     return out
 
 
