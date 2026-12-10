@@ -161,7 +161,10 @@ def fetch():
             "name": wd.get("name") or key,
             "left": _remain(exp),
             "jobs": jobs,
-            "has_data": bool(wd.get("tiers")),
+            "has_data": bool(wd.get("tiers")) or bool(wd.get("hubs")),
+            "hubs": wd.get("hubs") or [],
+            "tier_info": wd.get("tier_info") or {},
+            "note": wd.get("note") or "",
         })
     # 排序：有数据的在前
     out.sort(key=lambda x: (not x["has_data"], x["key"] != "cetus"))
