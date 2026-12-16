@@ -626,8 +626,34 @@ def sell_price_list(slug, rank=None, exclude_me=True, subtype=None):
     return ing or onl or [o["platinum"] for o in sells]
 
 
-def reprice_all():
-    """把所有「出售」订单改成「游戏中最低价-1」。返回 (改动数, 明细)
+def buy_price_list(slug, rank=None, exclude_me=True, subtype=None):
+    """返回求购单价格列表（游戏中优先，其次在线，最后全部）；默认排除自己的订单"""
+    h = {"User-Agent": auth.APP_UA, "Accept": "application/json",
+         "Platform": "pc", "Language": "zh-hans"}
+    _throttle()
+    d = _get(f"{API}/orders/item/{slug}", headers=h, timeout=30).json()
+    data = d.get("data") or []
+    buys = [o for o in data if o.get("type") == "buy" and o.get("visible")]
+    if rank is not None:
+        buys = [o for o in buys
+                if (0 if o.get("rank") is None else int(o.get("rank"))) == int(rank)]
+    if subtype:
+        buys = [o for o in buys if str(o.get("subtype") or "") == str(subtype)]
+    if exclude_me:
+        myid = my_user_id()
+        if myid:
+            buys = [o for o in buys if (o.get("user") or {}).get("id") != myid]
+
+    def st(o):
+        return (o.get("user") or {}).get("status", "")
+    ing = [o["platinum"] for o in buys if st(o) == "ingame"]
+    onl = [o["platinum"] for o in buys if st(o) == "online"]
+    return ing or onl or [o["platinum"] for o in buys]
+
+
+def reprice_all(buy_follow=False):
+    """把所有「出售」订单改成「游戏中最低价-1」；buy_follow=True 时求购单跟到「最高收价+1」。
+    返回 (改动数, 明细)
 
     登录过期抛 AuthError；拿不到自己账号 ID / 网络异常抛 RuntimeError
     （宁可不跟这一轮，也不能把自己算进最低价 → 自己越改越低）
@@ -648,35 +674,46 @@ def reprice_all():
     orders = my_orders()
     changed, details = 0, []
     for o in orders:
-        if o.get("type") != "sell" or not o.get("visible"):
+        if not o.get("visible"):
+            continue
+        is_buy = o.get("type") == "buy"
+        if o.get("type") != "sell" and not (is_buy and buy_follow):
             continue
         slug = id2slug.get(o.get("itemId"))
         if not slug:
             continue
         try:
-            prices = sell_price_list(slug, o.get("rank"), subtype=o.get("subtype"))
+            if is_buy:
+                prices = buy_price_list(slug, o.get("rank"), subtype=o.get("subtype"))
+            else:
+                prices = sell_price_list(slug, o.get("rank"), subtype=o.get("subtype"))
         except Exception:
             continue
         if not prices:
             continue
-        # 防「1p 害人」：只有中位价 >= 15p、最低价 <= 3p 且不到中位价 20% 时，
-        # 才把极低价当捣乱单过滤；其它情况直接按最低价 -1 跟
-        # （便宜物品 1~2p 是真实价；中价物品 24p vs 中位 80p 也是真实低价 → 都要跟到最低价）
         sp = sorted(prices)
         median = sp[len(sp) // 2]
-        minp = sp[0]
-        if median >= 15 and minp <= 3 and minp < median * 0.2:
-            floor_price = max(5, int(median * 0.4))
-            valid = [p for p in prices if p >= floor_price] or [p for p in prices if p > 3] or prices
+        if is_buy:
+            # 求购跟价：出到「最高收价 +1」；防离谱：不超过中位价 3 倍（避免被异常高价求购带着走）
+            target = max(sp) + 1
+            if target > max(10, int(median * 3)):
+                continue
         else:
-            valid = prices
-        target = max(1, min(valid) - 1)
+            # 防「1p 害人」：只有中位价 >= 15p、最低价 <= 3p 且不到中位价 20% 时，
+            # 才把极低价当捣乱单过滤；其它情况直接按最低价 -1 跟
+            minp = sp[0]
+            if median >= 15 and minp <= 3 and minp < median * 0.2:
+                floor_price = max(5, int(median * 0.4))
+                valid = [p for p in prices if p >= floor_price] or [p for p in prices if p > 3] or prices
+            else:
+                valid = prices
+            target = max(1, min(valid) - 1)
         if o["platinum"] == target:
             continue
         ok, st = update_order(o["id"], target)
         if ok:
             changed += 1
-            details.append(f"{slug}: {o['platinum']} -> {target}")
+            details.append(f"{slug}: {o['platinum']} -> {target}" + ("（求购）" if is_buy else ""))
     return changed, details
 
 
