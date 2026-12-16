@@ -427,6 +427,7 @@ class App:
         # 托盘常驻（关窗口最小化到托盘，保持在线 + 跟价）
         self.tray = None
         self._tray_hint_shown = False
+        self._tray_alert = False
         self._started_minimized = False
         self.root.after(500, self._init_tray)
         # 订单成交 / 未读通知 / 目标价监控（每 2 分钟）
@@ -568,6 +569,42 @@ class App:
                 config.log.info(f"发现新版本 {v}")
         except Exception:
             pass
+
+    def _manual_check_update(self):
+        """设置里的「检查更新」：有新版 → 询问是否打开下载页"""
+        def work():
+            v = None
+            try:
+                import update
+                v = update.check_latest()
+            except Exception:
+                v = None
+
+            def done():
+                if v:
+                    ok = messagebox.askyesno(
+                        "检查更新",
+                        f"发现新版本 v{v}（当前 v{config.VERSION}）\n\n是否打开 GitHub Releases 下载页？",
+                        parent=self.root)
+                    if ok:
+                        try:
+                            import webbrowser
+                            webbrowser.open("https://github.com/wyz770928792/wf-assistant/releases/latest")
+                        except Exception:
+                            pass
+                else:
+                    messagebox.showinfo("检查更新",
+                                        f"当前已是最新版本 v{config.VERSION}（或网络不通，稍后再试）。",
+                                        parent=self.root)
+            self.root.after(0, done)
+        self.status.set("正在检查更新…")
+        threading.Thread(target=work, daemon=True).start()
+
+    def _open_path(self, path):
+        try:
+            os.startfile(path)
+        except Exception as e:
+            messagebox.showwarning("打开失败", f"{path}\n{str(e)[:80]}", parent=self.root)
 
     def _load_sponsors(self):
         """读取赞助榜（docs/sponsors.json）"""
@@ -806,7 +843,7 @@ class App:
         """快捷键与使用提示"""
         win = tk.Toplevel(self.root)
         win.title("使用提示")
-        win.geometry("560x640")
+        win.geometry("560x700")
         win.configure(bg="#f5f6f8")
         win.transient(self.root)
         win.attributes("-topmost", True)
@@ -837,6 +874,10 @@ class App:
             ("设置", "右上角 ⚙：托盘常驻 / 开机自启 / 提醒开关 / 提示音"),
             ("查价历史", "同一物品查过 2 次以上 → 底部显示「近 7 天最低/均价」，判断是不是好价"),
             ("监控", "查价后点「☆ 加监控」（目标价提醒，达标托盘气泡+提示音）；监控页还能看自动记录的成交/下架"),
+            ("套装比价", "查 Prime/武器整套 → 点「拆卖比价」看各部件最低价合计 vs 整套；查部件 → 点「看所属套装比价」"),
+            ("批量操作", "我的订单：行首勾选 → 全选 / 删除所选 / 标记所选已完成（批量删单有确认）；可导出 CSV 记账"),
+            ("求购跟价", "自动跟价页可勾选「求购单也自动跟价」（跟到最高收价 +1）；跟价间隔最小 2 分钟 + 随机抖动"),
+            ("托盘红点", "有成交/未读/目标价提醒时托盘图标右上角亮红点；打开窗口或点托盘「监控页」清除"),
             ("联系卖家", "复制的是官网标准密语格式（/w 玩家名 Hi! I want to buy: …）+ 应用名，直接粘到游戏聊天；符合官方条款"),
             ("状态联动", "游戏运行 → 自动「游戏中」；游戏退出 → 自动「在线」（设置里可关；手动选「不可见」不会被改）"),
             ("合规", "API ≤3 次/秒、拍卖 ≤10 次/分钟、429 自动退避、UA 标识；不读写游戏内存、不模拟键鼠（只截图识别）"),
@@ -960,6 +1001,10 @@ class App:
                     pass
             return
         self._update_tray_title()
+        try:
+            self.root.bind("<FocusIn>", self._on_focus_clear_alert, add="+")
+        except Exception:
+            pass
         if getattr(self, "_started_minimized", False):
             try:
                 self.root.withdraw()
@@ -972,15 +1017,59 @@ class App:
         try:
             if getattr(self, "tray", None) is not None and self.tray.ready:
                 self.tray.set_title(
-                    f"WF-Assistant · {self.status_var.get()} · 跟价{'开' if getattr(self, 'auto_on', False) else '关'}")
+                    f"WF-Assistant · {self.status_var.get()} · 跟价{'开' if getattr(self, 'auto_on', False) else '关'}"
+                    + (" · 有提醒" if getattr(self, "_tray_alert", False) else ""))
         except Exception:
             pass
 
     def _tray_show(self):
         try:
+            self._set_tray_alert(False)
+        except Exception:
+            pass
+        try:
             self.root.deiconify()
             self.root.lift()
             self.root.focus_force()
+        except Exception:
+            pass
+
+    def _tray_show_watch(self):
+        """托盘菜单 → 打开监控页（目标价 / 成交记录）"""
+        try:
+            self.root.deiconify()
+            self.root.lift()
+            self.root.focus_force()
+            try:
+                tabs = [b.cget("text") for b in self.nav_buttons]
+                if "监控" in tabs:
+                    self.switch_tab(tabs.index("监控"))
+            except Exception:
+                pass
+            self._set_tray_alert(False)
+        except Exception:
+            pass
+
+    def _set_tray_alert(self, on):
+        """托盘图标红点（有未读/成交/目标价提醒时亮；用户打开窗口后清掉）"""
+        try:
+            self._tray_alert = bool(on)
+        except Exception:
+            pass
+        try:
+            if getattr(self, "tray", None) is not None and self.tray.ready:
+                self.tray.set_alert(bool(on))
+        except Exception:
+            pass
+        try:
+            self._update_tray_title()
+        except Exception:
+            pass
+
+    def _on_focus_clear_alert(self, e=None):
+        try:
+            if getattr(self, "_tray_alert", False):
+                self._set_tray_alert(False)
         except Exception:
             pass
 
@@ -1086,6 +1175,7 @@ class App:
         ttk.Button(bar, text="刷新", command=self._refresh_watch_tab).pack(side="left")
         self.watch_state = tk.StringVar(value="")
         ttk.Label(bar, textvariable=self.watch_state, foreground="#6b7280").pack(side="left", padx=8)
+        ttk.Button(bar, text="导出成交 CSV", command=self._export_trades_csv).pack(side="right", padx=2)
         tk.Label(f, text="① 目标价提醒：在「查价·百科」查到物品后点「☆ 加监控」；每 2 分钟自动查价，达标 → 托盘气泡 + 提示音",
                  bg="#f5f6f8", fg="#374151", font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=10)
         frame = ttk.Frame(f); frame.pack(fill="both", expand=True, padx=10, pady=(2, 8))
@@ -1353,6 +1443,118 @@ class App:
         parts.append("warframe.market")
         self._copy(" ｜ ".join(parts))
 
+    # ---------- 套装拆卖比价 ----------
+    def _set_compare(self):
+        info = getattr(self, "_last_price_info", None)
+        mode = getattr(self, "_set_mode", None)
+        if not info or not info.get("slug") or not mode:
+            return
+        slug = info["slug"]
+        self.status.set("正在查套装 / 各部件价格…")
+
+        def work():
+            try:
+                set_slug = matcher.set_of_part(slug) if mode == "part" else slug
+                if not set_slug:
+                    self.root.after(0, lambda: self.status.set("没找到所属套装"))
+                    return
+                parts = matcher.set_parts(set_slug)
+                if not parts:
+                    self.root.after(0, lambda: self.status.set("这套没有可拆的部件数据"))
+                    return
+                ms = matcher.item_meta(set_slug)
+                set_disp = (ms[0] if ms else set_slug)
+                try:
+                    set_info = api.query_price(set_slug)
+                except api.RateLimitError:
+                    raise
+                except Exception:
+                    set_info = {}
+                rows = []
+                for pp in parts:
+                    try:
+                        pi = api.query_price(pp)
+                    except api.RateLimitError:
+                        raise
+                    except Exception:
+                        pi = {}
+                    pm = matcher.item_meta(pp)
+                    rows.append({"slug": pp, "name": (pm[0] if pm else pp),
+                                 "min": pi.get("min_sell"), "avg": pi.get("avg_sell"),
+                                 "n": pi.get("n_sell", 0)})
+                self.root.after(0, lambda: self._show_set_compare(set_disp, set_slug, set_info, rows))
+                self.root.after(0, lambda: self.status.set("比价完成"))
+            except api.RateLimitError as e:
+                self.root.after(0, lambda mm=str(e): self.status.set(mm))
+            except Exception as e:
+                self.root.after(0, lambda mm=f"比价失败：{str(e)[:60]}": self.status.set(mm))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_set_compare(self, set_disp, set_slug, set_info, rows):
+        win = tk.Toplevel(self.root)
+        win.title(f"拆卖比价 · {set_disp}")
+        win.geometry("580x440")
+        win.configure(bg="#f5f6f8")
+        win.transient(self.root)
+        win.attributes("-topmost", True)
+        tk.Label(win, text=f"{set_disp}（整套 vs 拆部件）", bg="#f5f6f8", fg="#1f2937",
+                 font=("Microsoft YaHei UI", 12, "bold")).pack(pady=(12, 2))
+        smin, savg, sn = set_info.get("min_sell"), set_info.get("avg_sell"), set_info.get("n_sell", 0)
+        tk.Label(win, text=f"整套：最低 {smin if smin is not None else '—'}p ｜ 均价 {savg if savg is not None else '—'}p ｜ 在售 {sn}",
+                 bg="#f5f6f8", fg="#374151", font=("Microsoft YaHei UI", 9)).pack()
+        body = tk.Frame(win, bg="#f5f6f8")
+        body.pack(fill="both", expand=True, padx=16, pady=8)
+        hdr = tk.Frame(body, bg="#f5f6f8")
+        hdr.pack(fill="x")
+        for tt, wd in (("部件", 26), ("最低", 9), ("均价", 9), ("在售", 6)):
+            tk.Label(hdr, text=tt, bg="#f5f6f8", fg="#6b7280", width=wd, anchor="w",
+                     font=("Microsoft YaHei UI", 9)).pack(side="left")
+        total = 0
+        missing = 0
+        for r in rows:
+            row = tk.Frame(body, bg="#f5f6f8")
+            row.pack(fill="x", pady=1)
+            nm = r.get("name") or r.get("slug") or "?"
+            if len(nm) > 15:
+                nm = nm[:14] + "…"
+            tk.Label(row, text=nm, bg="#f5f6f8", fg="#1f2937", width=26, anchor="w",
+                     font=("Microsoft YaHei UI", 9)).pack(side="left")
+            mn = r.get("min")
+            tk.Label(row, text=(f"{mn}p" if mn is not None else "无卖单"), bg="#f5f6f8",
+                     fg="#1f2937" if mn is not None else "#9ca3af", width=9, anchor="w",
+                     font=("Microsoft YaHei UI", 9)).pack(side="left")
+            tk.Label(row, text=(f"{r.get('avg')}p" if r.get("avg") is not None else "—"), bg="#f5f6f8",
+                     fg="#374151", width=9, anchor="w", font=("Microsoft YaHei UI", 9)).pack(side="left")
+            tk.Label(row, text=str(r.get("n", 0)), bg="#f5f6f8", fg="#374151", width=6, anchor="w",
+                     font=("Microsoft YaHei UI", 9)).pack(side="left")
+            if mn is not None:
+                total += int(mn)
+            else:
+                missing += 1
+        try:
+            lines = []
+            if missing:
+                lines.append(f"拆卖合计：{total}p（{len(rows) - missing}/{len(rows)} 个部件有卖单，缺 {missing} 个）")
+            else:
+                lines.append(f"拆卖合计（各部件最低价相加）：{total}p")
+            if smin is not None:
+                diff = total - int(smin)
+                if diff > 0:
+                    lines.append(f"整套最低 {smin}p → 拆卖比整套多 {diff}p（但要多交易 {len(rows)} 次、部件不一定好卖）")
+                elif diff < 0:
+                    lines.append(f"整套最低 {smin}p → 买整套更便宜 {abs(diff)}p（拆卖反而亏）")
+                else:
+                    lines.append(f"整套最低 {smin}p → 拆卖和整套一样")
+            if len(rows) > 1:
+                lines.append(f"整套 = {len(rows)} 个部件蓝图；拆卖要交易 {len(rows)} 次，整套 1 次")
+            for i, ln in enumerate(lines):
+                tk.Label(win, text=ln, bg="#f5f6f8", fg="#1f2937" if i == 0 else "#374151",
+                         font=("Microsoft YaHei UI", 9, "bold") if i == 0 else ("Microsoft YaHei UI", 9),
+                         wraplength=520, justify="left").pack(anchor="w", padx=16, pady=(2, 0))
+        except Exception:
+            pass
+        ttk.Button(win, text="关闭", command=win.destroy).pack(pady=10)
+
     def _init_watch(self):
         try:
             self.watcher = watchmod.OrderWatcher(
@@ -1462,13 +1664,18 @@ class App:
                     config.log.warning(f"通知处理失败：{e}")
                 except Exception:
                     pass
+        if evs:
+            try:
+                self._set_tray_alert(True)
+            except Exception:
+                pass
         self.root.after(0, self._refresh_watch_tab_if_visible)
 
     # ---------- 设置 / 开机自启 ----------
     def show_settings(self):
         win = tk.Toplevel(self.root)
         win.title("设置")
-        win.geometry("500x480")
+        win.geometry("520x510")
         win.configure(bg="#f5f6f8")
         win.transient(self.root)
         win.attributes("-topmost", True)
@@ -1519,7 +1726,12 @@ class App:
             self.status.set(msg)
             win.destroy()
 
-        ttk.Button(win, text="保存", command=save, style="Accent.TButton").pack(pady=12)
+        ttk.Button(win, text="保存", command=save, style="Accent.TButton").pack(pady=(12, 6))
+        brow = tk.Frame(win, bg="#f5f6f8")
+        brow.pack(pady=(0, 10))
+        ttk.Button(brow, text="检查更新", command=self._manual_check_update).pack(side="left", padx=4)
+        ttk.Button(brow, text="打开数据文件夹", command=lambda: self._open_path(config.CONFIG_DIR)).pack(side="left", padx=4)
+        ttk.Button(brow, text="打开日志", command=lambda: self._open_path(os.path.join(config.CONFIG_DIR, "app.log"))).pack(side="left", padx=4)
 
     def _apply_autostart(self, enable):
         r"""开机自启：写/删 HKCU\Software\Microsoft\Windows\CurrentVersion\Run 的 WFAssistant 项"""
@@ -1695,6 +1907,8 @@ class App:
         act.pack(fill="x", pady=(2, 0))
         ttk.Button(act, text="☆ 加监控（目标价提醒）", command=self._watch_add_current).pack(side="left")
         ttk.Button(act, text="复制报价", command=self._copy_quote).pack(side="left", padx=6)
+        self.set_btn = ttk.Button(act, text="拆卖比价", command=self._set_compare, state="disabled")
+        self.set_btn.pack(side="left", padx=6)
         tk.Label(act, text="监控每 2 分钟自动查；达标 → 托盘气泡 + 提示音",
                  bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(side="left", padx=6)
         # 卖单
@@ -1903,6 +2117,22 @@ class App:
             pass
         c["tip"].config(text=_tip)
         try:
+            _slug = info.get("slug") or ""
+            _mode = None
+            if _slug.endswith("_set") and matcher.set_parts(_slug):
+                _mode = "set"
+            elif matcher.set_of_part(_slug):
+                _mode = "part"
+            self._set_mode = _mode
+            if _mode == "set":
+                self.set_btn.config(text="拆卖比价（整套 vs 部件）", state="normal")
+            elif _mode == "part":
+                self.set_btn.config(text="看所属套装比价", state="normal")
+            else:
+                self.set_btn.config(text="拆卖比价", state="disabled")
+        except Exception:
+            self._set_mode = None
+        try:
             self._last_price_info = {
                 "disp": disp, "rtxt": rtxt, "slug": info.get("slug"),
                 "rank": info.get("rank"), "subtype": info.get("subtype"),
@@ -1916,6 +2146,11 @@ class App:
 
     def _price_error(self, msg, sug=None):
         self._last_price_info = None
+        try:
+            self._set_mode = None
+            self.set_btn.config(text="拆卖比价", state="disabled")
+        except Exception:
+            pass
         c = self._price_cells
         c["name"].config(text=msg, fg="#dc2626")
         for k in ("src", "cnt", "min", "avg", "max", "sug", "buy"):
@@ -2291,12 +2526,21 @@ class App:
 
     def build_auto_tab(self, parent):
         f = ttk.Frame(parent)
-        ttk.Label(f, text="把所有「出售」订单，按「游戏中最低价 -1」自动改价（保持最好卖）；求购单不会动。").pack(anchor="w", padx=10, pady=(10, 4))
+        ttk.Label(f, text="把所有「出售」订单，按「游戏中最低价 -1」自动改价（保持最好卖）；求购单默认不动（可勾选一起跟）。").pack(anchor="w", padx=10, pady=(10, 4))
         row = ttk.Frame(f); row.pack(anchor="w", padx=10, pady=4)
         ttk.Label(row, text="改价间隔：").pack(side="left")
-        self.interval_var = tk.StringVar(value=f"{self.settings.get('interval_minutes', 5)} 分钟")
+        _iv = int(self.settings.get("interval_minutes", 5) or 5)
+        if _iv < 2:
+            _iv = 2
+        self.interval_var = tk.StringVar(value=f"{_iv} 分钟")
         ttk.Combobox(row, textvariable=self.interval_var, state="readonly", width=10,
-                     values=["1 分钟", "2 分钟", "5 分钟", "10 分钟", "15 分钟", "30 分钟", "60 分钟"]).pack(side="left")
+                     values=["2 分钟", "5 分钟", "10 分钟", "15 分钟", "30 分钟", "60 分钟"]).pack(side="left")
+        row_b = ttk.Frame(f); row_b.pack(anchor="w", padx=10, pady=(8, 0))
+        self.auto_buy_var = tk.BooleanVar(value=bool(self.settings.get("auto_follow_buy", False)))
+        ttk.Checkbutton(row_b, text="求购单也自动跟价（跟到「最高收价 +1」）", variable=self.auto_buy_var,
+                        command=self._save_auto_buy).pack(anchor="w")
+        tk.Label(f, text="合规提示：官方 API ≤3 次/秒、拍卖 ≤10 次/分钟；跟价间隔最小 2 分钟并带随机抖动，别设太频繁（频繁改价也有被举报风险）。",
+                 bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=10, pady=(6, 0))
         self.interval_var.trace_add("write", lambda *a: self._save_interval())
         self.auto_on = False
         self.auto_btn = ttk.Button(f, text="开启自动跟价", command=self.toggle_auto, style="Accent.TButton")
@@ -2307,9 +2551,18 @@ class App:
 
     def _save_interval(self):
         try:
-            mins = int(self.interval_var.get().replace(" 分钟", ""))
+            mins = max(2, int(self.interval_var.get().replace(" 分钟", "")))
             self.settings["interval_minutes"] = mins
             config.save_settings(self.settings)
+        except Exception:
+            pass
+
+    def _save_auto_buy(self):
+        try:
+            self.settings["auto_follow_buy"] = bool(self.auto_buy_var.get())
+            config.save_settings(self.settings)
+            self.status.set("求购单自动跟价：" + ("已开启" if self.auto_buy_var.get() else "已关闭"))
+            config.log.info("求购单自动跟价：" + ("开" if self.auto_buy_var.get() else "关"))
         except Exception:
             pass
 
@@ -2319,6 +2572,11 @@ class App:
         ttk.Button(bar, text="刷新我的订单", command=self.do_refresh_orders, style="Accent.TButton").pack(side="left")
         self.orders_state = tk.StringVar(value="点「刷新我的订单」查看")
         ttk.Label(bar, textvariable=self.orders_state, foreground="#666").pack(side="left", padx=8)
+        ttk.Button(bar, text="全选", width=5, command=lambda: self._orders_select(True)).pack(side="left", padx=(4, 2))
+        ttk.Button(bar, text="全不选", width=6, command=lambda: self._orders_select(False)).pack(side="left", padx=2)
+        ttk.Button(bar, text="删除所选", width=8, command=self._orders_batch_delete).pack(side="left", padx=(8, 2))
+        ttk.Button(bar, text="标记所选已完成", width=13, command=self._orders_batch_close).pack(side="left", padx=2)
+        ttk.Button(bar, text="导出 CSV", width=8, command=self._export_orders_csv).pack(side="right", padx=2)
         frame = ttk.Frame(f); frame.pack(fill="both", expand=True, padx=10, pady=(0, 8))
         canvas = tk.Canvas(frame, highlightthickness=0)
         sb = ttk.Scrollbar(frame, orient="vertical", command=canvas.yview)
@@ -4466,6 +4724,8 @@ class App:
     def _show_orders(self, orders, names):
         for w in self.orders_inner.winfo_children():
             w.destroy()
+        self._order_rows = []
+        self._order_names = names or {}
         if not orders:
             self.orders_state.set("暂无订单")
             try:
@@ -4483,7 +4743,9 @@ class App:
         for o in orders:
             row = ttk.Frame(self.orders_inner)
             row.pack(fill="x", pady=1)
-            row.columnconfigure(1, weight=1)
+            row.columnconfigure(2, weight=1)
+            var = tk.BooleanVar(value=False)
+            self._order_rows.append((o, var))
             name = names.get(o.get("itemId"), o.get("itemId", "")[:10])
             is_buy_o = o.get("type") == "buy"
             kind = "求购" if is_buy_o else "出售"
@@ -4493,16 +4755,17 @@ class App:
                 name = f"{name}（{api.subtype_zh(_sub)}）"
             elif _rr is not None:
                 name = f"{name}（{int(_rr)} 级）"
-            ttk.Label(row, text=kind, width=4).grid(row=0, column=0, sticky="w")
-            ttk.Label(row, text=name, anchor="w").grid(row=0, column=1, sticky="w")
+            ttk.Checkbutton(row, variable=var).grid(row=0, column=0, sticky="w", padx=(0, 4))
+            ttk.Label(row, text=kind, width=4).grid(row=0, column=1, sticky="w")
+            ttk.Label(row, text=name, anchor="w").grid(row=0, column=2, sticky="w")
             ttk.Label(row, text=f"{o.get('platinum')} 白金 × {o.get('quantity')}",
-                      width=16, anchor="w").grid(row=0, column=2, sticky="w")
+                      width=16, anchor="w").grid(row=0, column=3, sticky="w")
             ttk.Button(row, text="改价", width=5,
-                       command=lambda o=o: self._edit_price(o)).grid(row=0, column=3, padx=2)
+                       command=lambda o=o: self._edit_price(o)).grid(row=0, column=4, padx=2)
             ttk.Button(row, text=("已买到" if is_buy_o else "已售"), width=6,
-                       command=lambda oid=o.get("id"): self._close_order(oid)).grid(row=0, column=4, padx=2)
+                       command=lambda oid=o.get("id"): self._close_order(oid)).grid(row=0, column=5, padx=2)
             ttk.Button(row, text="删除", width=5,
-                       command=lambda oid=o.get("id"): self._del_order(oid)).grid(row=0, column=5, padx=2)
+                       command=lambda oid=o.get("id"): self._del_order(oid)).grid(row=0, column=6, padx=2)
 
     def _slug_for_item(self, item_id):
         try:
@@ -4644,6 +4907,145 @@ class App:
             self.root.after(0, done)
         threading.Thread(target=work, daemon=True).start()
 
+    # ---------- 我的订单：批量操作 ----------
+    def _orders_selected(self):
+        return [o for o, var in getattr(self, "_order_rows", []) if var.get()]
+
+    def _orders_select(self, val):
+        for _, var in getattr(self, "_order_rows", []):
+            try:
+                var.set(bool(val))
+            except Exception:
+                pass
+
+    def _orders_batch_delete(self):
+        sel = self._orders_selected()
+        if not sel:
+            messagebox.showinfo("批量删除", "先勾选要删除的订单（行首方框）", parent=self.root)
+            return
+        if not messagebox.askyesno("确认批量删除",
+                                   f"确定删除选中的 {len(sel)} 个订单吗？\n删除后无法恢复（只能重新挂单）。",
+                                   parent=self.root):
+            return
+        ids = [o.get("id") for o in sel if o.get("id")]
+        self.status.set(f"正在删除 {len(ids)} 个订单…")
+
+        def work():
+            ok_n = 0
+            for oid in ids:
+                try:
+                    ok, st = api.delete_order(oid)
+                except Exception:
+                    ok = False
+                if ok:
+                    ok_n += 1
+                    try:
+                        if getattr(self, "watcher", None):
+                            self.watcher.forget(oid)
+                    except Exception:
+                        pass
+                time.sleep(0.35)
+
+            def done():
+                config.log.info(f"批量删单 {ok_n}/{len(ids)}")
+                self.do_refresh_orders()
+                self.status.set(f"批量删除完成：成功 {ok_n}/{len(ids)} 个")
+            self.root.after(0, done)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _orders_batch_close(self):
+        sel = self._orders_selected()
+        if not sel:
+            messagebox.showinfo("批量完成", "先勾选要标记的订单（行首方框）", parent=self.root)
+            return
+        if not messagebox.askyesno("确认批量完成",
+                                   f"把选中的 {len(sel)} 个订单标记为已完成（已售/已买到）？\n订单会下架，无法恢复。",
+                                   parent=self.root):
+            return
+        ids = [o.get("id") for o in sel if o.get("id")]
+        self.status.set(f"正在标记 {len(ids)} 个订单…")
+
+        def work():
+            ok_n = 0
+            for oid in ids:
+                try:
+                    ok, st = api.close_order(oid)
+                except Exception:
+                    ok = False
+                if ok:
+                    ok_n += 1
+                    try:
+                        if getattr(self, "watcher", None):
+                            self.watcher.forget(oid)
+                    except Exception:
+                        pass
+                time.sleep(0.35)
+
+            def done():
+                config.log.info(f"批量完成 {ok_n}/{len(ids)}")
+                self.do_refresh_orders()
+                self.status.set(f"批量标记完成：成功 {ok_n}/{len(ids)} 个")
+            self.root.after(0, done)
+        threading.Thread(target=work, daemon=True).start()
+
+    # ---------- 导出 CSV ----------
+    def _export_orders_csv(self):
+        rows = getattr(self, "_order_rows", [])
+        if not rows:
+            messagebox.showinfo("导出", "先刷新「我的订单」再导出", parent=self.root)
+            return
+        from tkinter import filedialog
+        p = filedialog.asksaveasfilename(parent=self.root, title="导出我的订单", defaultextension=".csv",
+                                         initialfile=f"我的订单_{time.strftime('%Y%m%d_%H%M')}.csv",
+                                         filetypes=[("CSV 文件", "*.csv")])
+        if not p:
+            return
+        try:
+            import csv
+            names = getattr(self, "_order_names", {}) or {}
+            with open(p, "w", encoding="utf-8-sig", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["类型", "物品", "品质/等级", "单价(p)", "数量", "总价(p)", "订单ID"])
+                for o, _ in rows:
+                    sub = o.get("subtype")
+                    rr = o.get("rank")
+                    extra = api.subtype_zh(sub) if sub else (f"{int(rr)} 级" if rr is not None else "")
+                    w.writerow([("求购" if o.get("type") == "buy" else "出售"),
+                                names.get(o.get("itemId"), o.get("itemId", "")),
+                                extra, o.get("platinum"), o.get("quantity"),
+                                int(o.get("platinum") or 0) * int(o.get("quantity") or 1),
+                                o.get("id")])
+            self.status.set(f"已导出订单 → {os.path.basename(p)}")
+            config.log.info("导出订单 CSV: " + os.path.basename(p))
+        except Exception as e:
+            messagebox.showerror("导出失败", str(e)[:100], parent=self.root)
+
+    def _export_trades_csv(self):
+        trades = history.list_trades(300)
+        if not trades:
+            messagebox.showinfo("导出", "还没有成交/下架记录", parent=self.root)
+            return
+        from tkinter import filedialog
+        p = filedialog.asksaveasfilename(parent=self.root, title="导出成交记录", defaultextension=".csv",
+                                         initialfile=f"成交记录_{time.strftime('%Y%m%d_%H%M')}.csv",
+                                         filetypes=[("CSV 文件", "*.csv")])
+        if not p:
+            return
+        try:
+            import csv
+            with open(p, "w", encoding="utf-8-sig", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["时间", "类型", "物品", "单价(p)", "数量", "合计(p)"])
+                for tr in trades:
+                    w.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(int(tr.get("ts") or 0))),
+                                ("求购" if tr.get("type") == "buy" else "出售"),
+                                tr.get("name"), tr.get("price"), tr.get("qty"),
+                                int(tr.get("price") or 0) * int(tr.get("qty") or 1)])
+            self.status.set(f"已导出成交记录 → {os.path.basename(p)}")
+            config.log.info("导出成交 CSV: " + os.path.basename(p))
+        except Exception as e:
+            messagebox.showerror("导出失败", str(e)[:100], parent=self.root)
+
     def toggle_auto(self):
         self._auto_seq = getattr(self, "_auto_seq", 0) + 1   # 作废旧定时链，防止重复循环
         self.auto_on = not self.auto_on
@@ -4681,7 +5083,8 @@ class App:
         def work():
             changed, details, err = 0, [], ""
             try:
-                changed, details = api.reprice_all()
+                changed, details = api.reprice_all(
+                    buy_follow=bool(self.settings.get("auto_follow_buy", False)))
                 config.log.info(f"自动跟价：改价 {changed} 个 {details}")
             except api.AuthError:
                 err = "登录已过期，先点右上角「登录 / 刷新令牌」"
@@ -4700,10 +5103,12 @@ class App:
             self.root.after(0, show)
         threading.Thread(target=work, daemon=True).start()
         try:
-            mins = int(self.interval_var.get().replace(" 分钟", ""))
+            mins = max(2, int(self.interval_var.get().replace(" 分钟", "")))
         except Exception:
             mins = 5
-        self.root.after(mins * 60 * 1000, lambda: self.run_auto(seq))
+        import random
+        delay = mins * 60 * 1000 + random.randint(0, 25000)      # 加 0~25 秒随机抖动
+        self.root.after(delay, lambda: self.run_auto(seq))
 
     def _price_blank(self, tip=""):
         """清空价格/卖单区（遗物查询等只显示百科结果时用）"""
@@ -4822,6 +5227,11 @@ class App:
     def _render_not_tradable(self, disp, it):
         """市场无售单（不可交易）→ 价格区标不可交易，下方显示获取方式"""
         self._last_price_info = None
+        try:
+            self._set_mode = None
+            self.set_btn.config(text="拆卖比价", state="disabled")
+        except Exception:
+            pass
         c = self._price_cells
         c["name"].config(text=f"{disp}（不可交易）", fg="#1f2937")
         for k in ("src", "cnt", "min", "avg", "max", "sug", "buy"):
