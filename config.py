@@ -7,7 +7,7 @@ CONFIG_DIR = os.path.join(os.path.expandvars(r"%LOCALAPPDATA%"), "WF助手")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 LOG_FILE = os.path.join(CONFIG_DIR, "app.log")
 
-VERSION = "1.3.2"
+VERSION = "1.3.3"
 AUTHOR = "wyz770928792"
 # 发布到 GitHub 后填仓库名，例如 "yourname/wf-assistant"；留空则不检查更新
 REPO = "wyz770928792/wf-assistant"
@@ -21,6 +21,8 @@ DEFAULT_SETTINGS = {
     "watch_notify": True,       # 订单成交 / 未读通知提醒
     "notify_sound": True,       # 提醒音
     "watch_interval": 120,      # 提醒轮询间隔（秒）
+    "auto_follow_buy": False,   # 求购单也自动跟价（最高收价 +1）
+    "auto_status_game": True,   # 游戏进程联动在线状态
 }
 
 
