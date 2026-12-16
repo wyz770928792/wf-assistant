@@ -384,6 +384,7 @@ class App:
             ("对照表", self.build_check_tab, 1),
             ("自动跟价", self.build_auto_tab, 1),
             ("我的订单", self.build_orders_tab, 1),
+            ("监控", self.build_watch_tab, 1),
             ("紫卡搜索", self.build_riven_tab, 2),
             ("玄骸搜索", self.build_lich_tab, 2),
             ("紫卡分析", self.build_riven_analysis_tab, 2),
@@ -428,9 +429,12 @@ class App:
         self._tray_hint_shown = False
         self._started_minimized = False
         self.root.after(500, self._init_tray)
-        # 订单成交 / 未读通知监控（每 2 分钟）
+        # 订单成交 / 未读通知 / 目标价监控（每 2 分钟）
         self.watcher = None
         self.root.after(900, self._init_watch)
+        # 游戏进程联动在线状态（游戏运行=游戏中；退出=在线）
+        self._game_prev = None
+        self.root.after(4500, self._game_tick)
 
     def _recent_add(self, key, term):
         term = (term or "").strip()
@@ -471,6 +475,8 @@ class App:
             self.do_vendor_refresh()
         elif name == "我的订单":
             self.do_refresh_orders()
+        elif name == "监控":
+            self._refresh_watch_tab()
         elif name == "查价·百科":
             if self.price_entry.get().strip():
                 self.do_price()
@@ -519,6 +525,12 @@ class App:
             if (self.nav_buttons[idx].cget("text") == "我的订单"
                     and hasattr(self, "orders_state") and auth.has_token()):
                 self.do_refresh_orders()
+        except Exception:
+            pass
+        # 切到「监控」刷新列表
+        try:
+            if self.nav_buttons[idx].cget("text") == "监控" and hasattr(self, "watch_inner"):
+                self._refresh_watch_tab()
         except Exception:
             pass
 
@@ -794,7 +806,7 @@ class App:
         """快捷键与使用提示"""
         win = tk.Toplevel(self.root)
         win.title("使用提示")
-        win.geometry("540x560")
+        win.geometry("560x640")
         win.configure(bg="#f5f6f8")
         win.transient(self.root)
         win.attributes("-topmost", True)
@@ -824,6 +836,10 @@ class App:
             ("提醒", "订单被买走、WM 有未读私聊/通知 → 托盘气泡 + 提示音（设置里可关）"),
             ("设置", "右上角 ⚙：托盘常驻 / 开机自启 / 提醒开关 / 提示音"),
             ("查价历史", "同一物品查过 2 次以上 → 底部显示「近 7 天最低/均价」，判断是不是好价"),
+            ("监控", "查价后点「☆ 加监控」（目标价提醒，达标托盘气泡+提示音）；监控页还能看自动记录的成交/下架"),
+            ("联系卖家", "复制的是官网标准密语格式（/w 玩家名 Hi! I want to buy: …）+ 应用名，直接粘到游戏聊天；符合官方条款"),
+            ("状态联动", "游戏运行 → 自动「游戏中」；游戏退出 → 自动「在线」（设置里可关；手动选「不可见」不会被改）"),
+            ("合规", "API ≤3 次/秒、拍卖 ≤10 次/分钟、429 自动退避、UA 标识；不读写游戏内存、不模拟键鼠（只截图识别）"),
             ("日志", "出问题看日志：%LOCALAPPDATA%\\WF助手\\app.log（地址栏粘贴可打开）"),
         ]
         tk.Label(win, text="使用提示与快捷键", bg="#f5f6f8", fg="#1f2937",
@@ -872,6 +888,21 @@ class App:
                 pass
 
         sys.excepthook = _hook
+
+        def _thr_hook(args):
+            try:
+                config.log.error("线程异常：%s: %s\n%s" % (
+                    getattr(args.exc_type, "__name__", "?"), args.exc_value,
+                    "".join(traceback.format_exception(args.exc_type, args.exc_value,
+                                                       args.exc_traceback))[-1600:]))
+            except Exception:
+                pass
+
+        try:
+            import threading as _th
+            _th.excepthook = _thr_hook
+        except Exception:
+            pass
 
     def _on_close(self):
         """点 ×：默认最小化到托盘（保持在线状态 + 自动跟价）；没托盘/关掉选项才真正退出"""
@@ -995,6 +1026,333 @@ class App:
         except Exception:
             pass
 
+    # ---------- 游戏进程联动在线状态（符合 TOS §4：不在游戏里就别挂「游戏中」） ----------
+    def _detect_game(self):
+        """Warframe 进程是否在运行（None=检测失败）"""
+        try:
+            import subprocess
+            out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq Warframe.x64.exe", "/NH"],
+                                 capture_output=True, text=True, timeout=8,
+                                 creationflags=0x08000000)
+            return "warframe" in (out.stdout or "").lower()
+        except Exception:
+            return None
+
+    def _game_tick(self):
+        try:
+            if not self.settings.get("auto_status_game", True):
+                self._game_prev = None
+                self.root.after(20000, self._game_tick)
+                return
+            running = self._detect_game()
+            if running is None:
+                self.root.after(20000, self._game_tick)
+                return
+            prev = self._game_prev
+            self._game_prev = running
+            cur = self.status_var.get()
+            if prev is None:
+                # 首次检测：按当前游戏状态对齐（手动选的「不可见」不动）
+                if cur != "不可见":
+                    if running and cur != "游戏中":
+                        self.status_var.set("游戏中")
+                        self._set_wm_status()
+                        config.log.info("在线状态联动：检测到游戏运行 → 游戏中")
+                    elif (not running) and cur == "游戏中":
+                        self.status_var.set("在线")
+                        self._set_wm_status()
+                        config.log.info("在线状态联动：游戏未运行 → 在线")
+            else:
+                if running and not prev and cur in ("在线", "游戏中"):
+                    if cur != "游戏中":
+                        self.status_var.set("游戏中")
+                        self._set_wm_status()
+                        config.log.info("在线状态联动：游戏启动 → 游戏中")
+                elif (not running) and prev and cur == "游戏中":
+                    self.status_var.set("在线")
+                    self._set_wm_status()
+                    config.log.info("在线状态联动：游戏退出 → 在线")
+        except Exception:
+            pass
+        try:
+            self.root.after(20000, self._game_tick)
+        except Exception:
+            pass
+
+    # ---------- 目标价提醒 / 成交记录 ----------
+    def build_watch_tab(self, parent):
+        f = ttk.Frame(parent)
+        bar = ttk.Frame(f); bar.pack(fill="x", padx=10, pady=(8, 2))
+        ttk.Button(bar, text="刷新", command=self._refresh_watch_tab).pack(side="left")
+        self.watch_state = tk.StringVar(value="")
+        ttk.Label(bar, textvariable=self.watch_state, foreground="#6b7280").pack(side="left", padx=8)
+        tk.Label(f, text="① 目标价提醒：在「查价·百科」查到物品后点「☆ 加监控」；每 2 分钟自动查价，达标 → 托盘气泡 + 提示音",
+                 bg="#f5f6f8", fg="#374151", font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=10)
+        frame = ttk.Frame(f); frame.pack(fill="both", expand=True, padx=10, pady=(2, 8))
+        canvas = tk.Canvas(frame, highlightthickness=0, bg="#f5f6f8")
+        sb = ttk.Scrollbar(frame, orient="vertical", command=canvas.yview)
+        self.watch_inner = ttk.Frame(canvas)
+        self.watch_inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        win = canvas.create_window((0, 0), window=self.watch_inner, anchor="nw")
+        canvas.bind("<Configure>", lambda e, w=win: canvas.itemconfigure(w, width=e.width))
+        canvas.configure(yscrollcommand=sb.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.root.after(300, self._refresh_watch_tab)
+        return f
+
+    def _refresh_watch_tab_if_visible(self):
+        try:
+            idx = getattr(self, "current_tab", -1)
+            if 0 <= idx < len(self.nav_buttons) and self.nav_buttons[idx].cget("text") == "监控":
+                self._refresh_watch_tab()
+        except Exception:
+            pass
+
+    def _refresh_watch_tab(self):
+        try:
+            inner = self.watch_inner
+        except Exception:
+            return
+        try:
+            for w in inner.winfo_children():
+                w.destroy()
+            wl = self.settings.get("watchlist") or []
+            tk.Label(inner, text="🎯 目标价提醒", bg="#f5f6f8", fg="#1f2937",
+                     font=("Microsoft YaHei UI", 10, "bold")).pack(anchor="w", pady=(2, 2))
+            if not wl:
+                tk.Label(inner, text="还没有监控。去「查价·百科」搜一个物品 → 点「☆ 加监控」",
+                         bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 9)).pack(anchor="w", pady=(0, 6))
+            else:
+                for idx, e in enumerate(wl):
+                    row = ttk.Frame(inner); row.pack(fill="x", pady=1)
+                    row.columnconfigure(0, weight=1)
+                    sub = api.subtype_zh(e.get("subtype")) if e.get("subtype") else ""
+                    rr = e.get("rank")
+                    extra = f"（{sub}）" if sub else (f"（{int(rr)} 级）" if rr is not None else "")
+                    tk.Label(row, text=f"{e.get('name') or e.get('slug')}{extra}", bg="#f5f6f8", fg="#1f2937",
+                             anchor="w", font=("Microsoft YaHei UI", 9)).grid(row=0, column=0, sticky="w")
+                    is_buy = e.get("mode") == "buy"
+                    tk.Label(row, text=("想买 ≤" if is_buy else "想卖 ≥"), bg="#f5f6f8", fg="#374151",
+                             font=("Microsoft YaHei UI", 9), width=6, anchor="w").grid(row=0, column=1, sticky="w")
+                    tk.Label(row, text=f"{e.get('target')}p", bg="#f5f6f8", fg="#1f2937",
+                             font=("Microsoft YaHei UI", 9, "bold"), width=6, anchor="w").grid(row=0, column=2, sticky="w")
+                    cur = e.get("last")
+                    hit = False
+                    try:
+                        hit = (cur is not None and ((is_buy and int(cur) <= int(e.get("target") or 0))
+                                                    or ((not is_buy) and int(cur) >= int(e.get("target") or 0))))
+                    except Exception:
+                        hit = False
+                    tk.Label(row, text=(f"当前 {cur}p" if cur is not None else "当前 —"), bg="#f5f6f8",
+                             fg="#16a34a" if hit else "#1f2937", width=11, anchor="w",
+                             font=("Microsoft YaHei UI", 9)).grid(row=0, column=3, sticky="w")
+                    tk.Label(row, text=("✅ 已达标" if hit else ("等待中" if cur is not None else "未查")),
+                             bg="#f5f6f8", fg="#16a34a" if hit else "#9ca3af", width=8, anchor="w",
+                             font=("Microsoft YaHei UI", 9)).grid(row=0, column=4, sticky="w")
+                    ttk.Button(row, text="删除", width=5, command=lambda i=idx: self._watch_del(i)).grid(
+                        row=0, column=5, padx=4)
+            # 成交记录
+            tk.Label(inner, text="🧾 最近成交 / 下架记录（订单从「我的订单」消失时自动记录）", bg="#f5f6f8",
+                     fg="#1f2937", font=("Microsoft YaHei UI", 10, "bold")).pack(anchor="w", pady=(12, 2))
+            try:
+                st = history.today_stats()
+                tk.Label(inner, text=f"今日：{st['n']} 单 ｜ 出售 {st['sell_n']} 单（{st['sell_total']}p）｜ 合计 {st['total']}p",
+                         bg="#f5f6f8", fg="#374151", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+            except Exception:
+                pass
+            trades = history.list_trades(40)
+            if not trades:
+                tk.Label(inner, text="暂无记录（订单被买走 / 在网页下架后会自动出现在这里）", bg="#f5f6f8",
+                         fg="#9ca3af", font=("Microsoft YaHei UI", 9)).pack(anchor="w", pady=(2, 4))
+            else:
+                for tr in trades:
+                    row = ttk.Frame(inner); row.pack(fill="x", pady=0)
+                    ts = time.strftime("%m-%d %H:%M", time.localtime(int(tr.get("ts") or 0)))
+                    kind = "出售" if tr.get("type") == "sell" else "求购"
+                    sub = api.subtype_zh(tr.get("sub")) if tr.get("sub") else ""
+                    rr = tr.get("rank")
+                    extra = f"（{sub}）" if sub else (f"（{int(rr)} 级）" if rr is not None else "")
+                    qty = int(tr.get("qty") or 1)
+                    amt = int(tr.get("price") or 0) * qty
+                    tk.Label(row, text=ts, bg="#f5f6f8", fg="#6b7280",
+                             font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(0, 8))
+                    tk.Label(row, text=kind, bg="#f5f6f8", fg="#374151",
+                             font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(0, 6))
+                    tk.Label(row, text=f"{tr.get('name')}{extra}", bg="#f5f6f8", fg="#1f2937",
+                             font=("Microsoft YaHei UI", 9)).pack(side="left")
+                    tk.Label(row, text=f"  {tr.get('price')}p ×{qty} = {amt}p", bg="#f5f6f8", fg="#16a34a",
+                             font=("Microsoft YaHei UI", 9)).pack(side="left")
+                ttk.Button(inner, text="清空成交记录", command=self._clear_trades).pack(anchor="w", pady=(6, 4))
+            try:
+                self.watch_state.set(f"监控 {len(wl)} 个 ｜ 记录 {len(trades)} 条")
+            except Exception:
+                pass
+        except Exception as e:
+            try:
+                config.log.error(f"监控页刷新失败：{e}")
+            except Exception:
+                pass
+
+    def _watch_del(self, idx):
+        try:
+            wl = self.settings.get("watchlist") or []
+            if 0 <= idx < len(wl):
+                e = wl.pop(idx)
+                self.settings["watchlist"] = wl
+                config.save_settings(self.settings)
+                self.status.set(f"已删除监控：{e.get('name') or e.get('slug')}")
+            self._refresh_watch_tab()
+        except Exception:
+            pass
+
+    def _clear_trades(self):
+        if not messagebox.askyesno("确认", "清空所有成交/下架记录？（只删本地记录，不影响订单）", parent=self.root):
+            return
+        try:
+            history.clear_trades()
+            self._refresh_watch_tab()
+            self.status.set("已清空成交记录")
+        except Exception:
+            pass
+
+    def _poll_watchlist(self, notify=True):
+        """检查目标价监控 → [("watch", entry, 当前最低价)]；每项 1 次查价（受 3 次/秒限流）"""
+        wl = self.settings.get("watchlist") or []
+        if not wl:
+            return []
+        out, changed = [], False
+        now = time.time()
+        for e in wl:
+            try:
+                info = api.query_price(e.get("slug"), e.get("rank"), e.get("subtype"))
+            except api.RateLimitError:
+                break
+            except Exception:
+                continue
+            mn = info.get("min_sell")
+            if mn is None:
+                continue
+            try:
+                e["last"] = int(mn)
+            except Exception:
+                e["last"] = mn
+            e["last_check"] = int(now)
+            changed = True
+            try:
+                target = int(e.get("target") or 0)
+                is_buy = e.get("mode") == "buy"
+                hit = (int(mn) <= target) if is_buy else (int(mn) >= target)
+            except Exception:
+                hit = False
+            if hit:
+                last_n = int(e.get("last_notified") or 0)
+                if notify and (not last_n or now - last_n > 1800):
+                    e["last_notified"] = int(now)
+                    out.append(("watch", dict(e), int(mn)))
+            else:
+                if e.get("last_notified"):
+                    e["last_notified"] = 0
+                    changed = True
+        if changed:
+            try:
+                config.save_settings(self.settings)
+            except Exception:
+                pass
+        return out
+
+    def _watch_add_current(self):
+        info = getattr(self, "_last_price_info", None)
+        if not info or not info.get("slug"):
+            messagebox.showinfo("加监控", "先在「查价·百科」查一个能交易的物品（有卖单/求购单的），再点「☆ 加监控」。",
+                                parent=self.root)
+            return
+        disp = info.get("disp") or info.get("slug")
+        rtxt = info.get("rtxt") or ""
+        mn = info.get("min")
+        mb = info.get("buy")
+        win = tk.Toplevel(self.root)
+        win.title("加监控 · 目标价提醒")
+        win.geometry("450x300")
+        win.configure(bg="#f5f6f8")
+        win.transient(self.root)
+        win.attributes("-topmost", True)
+        tk.Label(win, text=f"{disp}{rtxt}", bg="#f5f6f8", fg="#1f2937",
+                 font=("Microsoft YaHei UI", 11, "bold")).pack(pady=(12, 4))
+        tk.Label(win, text=f"当前最低卖价：{mn if mn is not None else '—'}p ｜ 当前最高收价：{mb if mb is not None else '—'}p",
+                 bg="#f5f6f8", fg="#6b7280", font=("Microsoft YaHei UI", 9)).pack()
+        mode = tk.StringVar(value="buy")
+        body = tk.Frame(win, bg="#f5f6f8")
+        body.pack(pady=10)
+        ttk.Radiobutton(body, text="想买：最低卖价 ≤ 目标价时提醒", variable=mode, value="buy").pack(anchor="w")
+        ttk.Radiobutton(body, text="想卖：最低卖价 ≥ 目标价时提醒", variable=mode, value="sell").pack(anchor="w")
+        trow = tk.Frame(win, bg="#f5f6f8")
+        trow.pack(pady=6)
+        tk.Label(trow, text="目标价（p）：", bg="#f5f6f8", fg="#374151",
+                 font=("Microsoft YaHei UI", 9)).pack(side="left")
+        default_t = max(1, int(mn) - 1) if mn else 1
+        tv = tk.StringVar(value=str(default_t))
+        ent = ttk.Entry(trow, textvariable=tv, width=10)
+        ent.pack(side="left")
+
+        def _mode_switch(*a):
+            try:
+                if mode.get() == "sell" and mn:
+                    tv.set(str(int(mn) + max(1, int(mn) // 10)))
+                elif mode.get() == "buy" and mn:
+                    tv.set(str(max(1, int(mn) - 1)))
+            except Exception:
+                pass
+        mode.trace_add("write", _mode_switch)
+
+        def save():
+            try:
+                target = int(tv.get())
+                if target < 1:
+                    raise ValueError
+            except Exception:
+                messagebox.showwarning("提示", "目标价要填正整数", parent=win)
+                return
+            e = {"slug": info.get("slug"), "name": disp, "rank": info.get("rank"),
+                 "subtype": info.get("subtype"), "mode": mode.get(), "target": target,
+                 "last": mn, "last_check": int(time.time()), "last_notified": 0}
+            wl = [x for x in (self.settings.get("watchlist") or [])
+                  if not (x.get("slug") == e["slug"] and x.get("rank") == e["rank"]
+                          and x.get("subtype") == e["subtype"] and x.get("mode") == e["mode"])]
+            wl.append(e)
+            self.settings["watchlist"] = wl[-30:]
+            config.save_settings(self.settings)
+            self.status.set(f"已加监控：{disp} {'想买 ≤' if mode.get() == 'buy' else '想卖 ≥'} {target}p（每 2 分钟检查）")
+            config.log.info(f"加监控 {e['slug']} {e['mode']} {target}p")
+            win.destroy()
+            self._refresh_watch_tab_if_visible()
+        btns = tk.Frame(win, bg="#f5f6f8")
+        btns.pack(pady=10)
+        ttk.Button(btns, text="确定", command=save, style="Accent.TButton").pack(side="left", padx=6)
+        ttk.Button(btns, text="取消", command=win.destroy).pack(side="left", padx=6)
+
+    def _copy_quote(self):
+        """复制一段报价文字（发群/发好友用）"""
+        info = getattr(self, "_last_price_info", None)
+        if not info or not info.get("slug"):
+            messagebox.showinfo("复制报价", "先查一个能交易的物品", parent=self.root)
+            return
+        disp = (info.get("disp") or info.get("slug")) + (info.get("rtxt") or "")
+        parts = [f"【{disp}】"]
+        if info.get("min") is not None:
+            parts.append(f"最低 {info['min']}p · 均价 {info.get('avg')}p · 最高 {info.get('max')}p")
+            parts.append(f"（{info.get('basis', '')} {info.get('n', 0)} 个卖单）")
+        if info.get("buy") is not None:
+            parts.append(f"最高收价 {info['buy']}p")
+        try:
+            st = history.stats(info.get("slug"), info.get("rank"), info.get("subtype"))
+            if st:
+                parts.append(f"近7天最低 {st['min']}p / 均价 {st['avg']}p")
+        except Exception:
+            pass
+        parts.append("warframe.market")
+        self._copy(" ｜ ".join(parts))
+
     def _init_watch(self):
         try:
             self.watcher = watchmod.OrderWatcher(
@@ -1019,15 +1377,28 @@ class App:
             return
 
         def work():
+            notify_on = bool(self.settings.get("watch_notify", True))
             evs, err = [], ""
+            if notify_on:
+                try:
+                    evs = self.watcher.poll()
+                except api.AuthError:
+                    err = "auth"
+                except Exception as e:
+                    err = str(e)[:60]
             try:
-                evs = self.watcher.poll()
+                evs = evs + self._poll_watchlist(notify=notify_on)
             except api.AuthError:
-                err = "auth"
+                err = err or "auth"
             except Exception as e:
-                err = str(e)[:60]
-            if evs or err:
+                try:
+                    config.log.warning(f"目标价监控：{e}")
+                except Exception:
+                    pass
+            if (notify_on and (evs or err)):
                 self.root.after(0, lambda: self._on_watch_events(evs, err))
+            else:
+                self.root.after(0, self._refresh_watch_tab_if_visible)
         threading.Thread(target=work, daemon=True).start()
         self.root.after(interval * 1000, self._watch_tick)
 
@@ -1044,8 +1415,11 @@ class App:
             names = self._id2name()
         except Exception:
             names = {}
-        for kind, val in (evs or []):
+        for ev in (evs or []):
             try:
+                kind = ev[0] if len(ev) > 0 else ""
+                val = ev[1] if len(ev) > 1 else None
+                extra2 = ev[2] if len(ev) > 2 else None
                 if kind == "sold":
                     o = val or {}
                     nm = names.get(o.get("itemId"), o.get("itemId", "?"))
@@ -1059,20 +1433,42 @@ class App:
                     verb = "求购已完成/已取消" if o.get("type") == "buy" else "已卖出/已下架"
                     self._notify(f"订单{verb}：{nm}{extra}",
                                  f"{o.get('platinum')}p × {o.get('quantity')}（{time.strftime('%H:%M')}）")
+                    try:
+                        history.record_trade(o, nm)
+                    except Exception:
+                        pass
                 elif kind == "unread":
                     self._notify(f"WM 有 {val} 条未读通知",
                                  "可能是私聊 / 买家消息 / 订单提醒，点托盘图标打开 warframe.market 查看")
+                elif kind == "watch":
+                    e = val or {}
+                    try:
+                        mn_price = int(extra2) if extra2 is not None else e.get("last")
+                    except Exception:
+                        mn_price = e.get("last")
+                    nm = e.get("name") or e.get("slug") or "?"
+                    sub = api.subtype_zh(e.get("subtype")) if e.get("subtype") else ""
+                    rr = e.get("rank")
+                    extra = f"（{sub}）" if sub else (f"（{int(rr)} 级）" if rr is not None else "")
+                    is_buy = e.get("mode") == "buy"
+                    if is_buy:
+                        self._notify(f"🎯 目标价到了：{nm}{extra}",
+                                     f"最低 {mn_price}p ≤ 目标 {e.get('target')}p —— 可以买了（warframe.market）")
+                    else:
+                        self._notify(f"🎯 目标价到了：{nm}{extra}",
+                                     f"最低 {mn_price}p ≥ 目标 {e.get('target')}p —— 可以卖了（warframe.market）")
             except Exception as e:
                 try:
                     config.log.warning(f"通知处理失败：{e}")
                 except Exception:
                     pass
+        self.root.after(0, self._refresh_watch_tab_if_visible)
 
     # ---------- 设置 / 开机自启 ----------
     def show_settings(self):
         win = tk.Toplevel(self.root)
         win.title("设置")
-        win.geometry("480x400")
+        win.geometry("500x480")
         win.configure(bg="#f5f6f8")
         win.transient(self.root)
         win.attributes("-topmost", True)
@@ -1101,13 +1497,19 @@ class App:
         cb(v_watch, "订单成交 / 未读通知提醒",
            "每 2 分钟检查：订单被买走（从我的订单消失）、WM 未读私聊/通知增加 → 托盘气泡 + 提示音。")
         cb(v_sound, "提醒时响一声", "")
+        v_game = tk.BooleanVar(value=bool(self.settings.get("auto_status_game", True)))
+        cb(v_game, "游戏进程联动在线状态",
+           "检测到 Warframe 运行 → 自动切「游戏中」；游戏退出 → 自动切「在线」（手动选的「不可见」不动）。"
+           "官方条款：不在游戏里却挂「游戏中」可能被举报，建议开着。")
 
         def save():
             self.settings["minimize_to_tray"] = bool(v_tray.get())
             self.settings["autostart"] = bool(v_auto.get())
             self.settings["watch_notify"] = bool(v_watch.get())
             self.settings["notify_sound"] = bool(v_sound.get())
+            self.settings["auto_status_game"] = bool(v_game.get())
             config.save_settings(self.settings)
+            self._game_prev = None
             msg = "设置已保存"
             try:
                 ok_a, msg_a = self._apply_autostart(bool(v_auto.get()))
@@ -1288,8 +1690,15 @@ class App:
         # 等级切换（mod/赋能才显示）
         self.rank_frame = ttk.Frame(self.price_inner)
         self.rank_frame.pack(fill="x", pady=(2, 0))
+        # 操作按钮：加监控 / 复制报价
+        act = ttk.Frame(self.price_inner)
+        act.pack(fill="x", pady=(2, 0))
+        ttk.Button(act, text="☆ 加监控（目标价提醒）", command=self._watch_add_current).pack(side="left")
+        ttk.Button(act, text="复制报价", command=self._copy_quote).pack(side="left", padx=6)
+        tk.Label(act, text="监控每 2 分钟自动查；达标 → 托盘气泡 + 提示音",
+                 bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(side="left", padx=6)
         # 卖单
-        tk.Label(self.price_inner, text="卖单列表（游戏中优先）· 点「联系卖家」复制私聊",
+        tk.Label(self.price_inner, text="卖单列表（游戏中优先）· 点「联系卖家」复制官方格式私聊（/w 玩家名 …，含应用名）",
                  bg="#f5f6f8", fg="#374151",
                  font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", pady=(4, 0))
         self.price_orders_inner = ttk.Frame(self.price_inner)
@@ -1493,8 +1902,20 @@ class App:
         except Exception:
             pass
         c["tip"].config(text=_tip)
+        try:
+            self._last_price_info = {
+                "disp": disp, "rtxt": rtxt, "slug": info.get("slug"),
+                "rank": info.get("rank"), "subtype": info.get("subtype"),
+                "min": info.get("min_sell"), "avg": info.get("avg_sell"),
+                "max": info.get("max_sell"), "buy": info.get("min_buy"),
+                "basis": info.get("basis"), "n": info.get("n_basis"),
+                "n_sell": info.get("n_sell"),
+            }
+        except Exception:
+            pass
 
     def _price_error(self, msg, sug=None):
+        self._last_price_info = None
         c = self._price_cells
         c["name"].config(text=msg, fg="#dc2626")
         for k in ("src", "cnt", "min", "avg", "max", "sug", "buy"):
@@ -1559,9 +1980,10 @@ class App:
                       font=("Microsoft YaHei UI", 9)).grid(row=0, column=2, sticky="w")
             ttk.Button(row, text="联系卖家", width=9,
                        command=lambda s=seller, p=o.get("platinum"),
-                       r=(orank if _maxr > 0 else None):
-                       self._copy(api.buy_message(en_name, s, p, r,
-                                                  getattr(self, "_order_zh_name", None)))).grid(
+                       r=(orank if _maxr > 0 else None),
+                       st_=o.get("subtype"), q_=o.get("quantity"):
+                       self._copy(api.buy_message(en_name, s, p, r, None,
+                                                  subtype=st_, quantity=q_))).grid(
                 row=0, column=3, sticky="e")
 
     def build_list_shot_tab(self, parent):
@@ -1989,8 +2411,15 @@ class App:
             if not slug:
                 self.root.after(0, lambda: self.riven_state.set("没找到这个紫卡武器，换个写法试试"))
                 return
-            aucs = api.search_auctions("riven", slug, "price_asc",
-                                       positive_stats=pos or None, negative_stats=neg)
+            try:
+                aucs = api.search_auctions("riven", slug, "price_asc",
+                                           positive_stats=pos or None, negative_stats=neg)
+            except api.RateLimitError as e:
+                self.root.after(0, lambda m=str(e): self.riven_state.set(m))
+                return
+            except Exception as e:
+                self.root.after(0, lambda m=f"搜索失败：{str(e)[:50]}": self.riven_state.set(m))
+                return
             self.root.after(0, lambda: self._show_riven(aucs, slug))
         threading.Thread(target=work, daemon=True).start()
 
@@ -2467,7 +2896,14 @@ class App:
                     "辐射": "radiation", "冲击": "impact", "磁力": "magnetic",
                     "爆炸": "blast", "腐蚀": "corrosive", "病毒": "viral", "毒气": "gas"}
             elem = emap.get(self.lich_elem.get())
-            aucs = api.search_auctions(use_kind, slug, sb, self.lich_ephem.get(), elem)
+            try:
+                aucs = api.search_auctions(use_kind, slug, sb, self.lich_ephem.get(), elem)
+            except api.RateLimitError as e:
+                self.root.after(0, lambda m=str(e): self.lich_state.set(m))
+                return
+            except Exception as e:
+                self.root.after(0, lambda m=f"搜索失败：{str(e)[:50]}": self.lich_state.set(m))
+                return
             self.root.after(0, lambda: self._show_lich(aucs, slug))
         threading.Thread(target=work, daemon=True).start()
 
@@ -3001,6 +3437,8 @@ class App:
                             if bad:
                                 factor *= 0.7
                         pref["recommend"] = max(1, int(round(base * factor)))
+            except api.RateLimitError as e:
+                self.root.after(0, lambda m=str(e): self.ra_state.set(m))
             except Exception:
                 pass
             self.root.after(0, lambda: self._show_riven_analysis(slug, rtype, res, pref))
@@ -4383,6 +4821,7 @@ class App:
 
     def _render_not_tradable(self, disp, it):
         """市场无售单（不可交易）→ 价格区标不可交易，下方显示获取方式"""
+        self._last_price_info = None
         c = self._price_cells
         c["name"].config(text=f"{disp}（不可交易）", fg="#1f2937")
         for k in ("src", "cnt", "min", "avg", "max", "sug", "buy"):
