@@ -16,8 +16,8 @@ import auth
 WS_URL = "wss://ws.warframe.market/socket"
 HEADERS = {
     "Origin": "https://warframe.market",
-    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                   "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"),
+    # 官方规则：应用要带可识别的 User-Agent（见 docs.warframe.market/docs/rules）
+    "User-Agent": auth.APP_UA,
 }
 
 STATUS_ZH = {"ingame": "游戏中", "online": "在线", "invisible": "不可见"}
@@ -180,27 +180,33 @@ class StatusKeeper:
 
     def _run(self):
         backoff = 3
+        auth_fails = 0
         while not self._stop_ev.is_set():
             ws = None
             try:
                 self._emit(connected=False, status=None, error="连接中…")
                 tok = auth.ensure_jwt()
                 if not tok:
+                    auth_fails += 1
                     self._emit(connected=False, status=None, error="未登录")
-                    time.sleep(8)
+                    time.sleep(min(60, 8 * auth_fails))
                     continue
                 ws = websocket.create_connection(WS_URL, subprotocols=["wfm"], timeout=15,
                                                  header=HEADERS)
                 self._ws = ws
                 if not self._sign_in(ws, tok):
-                    self._emit(connected=False, status=None, error="认证失败（令牌可能过期）")
+                    auth_fails += 1
+                    err = ("认证失败（令牌可能过期）" if auth_fails < 3
+                           else "认证失败（令牌可能过期，请点登录 / 刷新令牌）")
+                    self._emit(connected=False, status=None, error=err)
                     try:
                         ws.close()
                     except Exception:
                         pass
                     self._ws = None
-                    time.sleep(8)
+                    time.sleep(min(60, 8 * auth_fails))      # 连续失败逐步拉长间隔，避免反复撞认证
                     continue
+                auth_fails = 0
                 # 发送当前想要的状态
                 with self._lock:
                     ws.send(json.dumps({
