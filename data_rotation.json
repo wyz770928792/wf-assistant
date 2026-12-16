@@ -1,0 +1,100 @@
+{
+ "updated": 1797330757.4540877,
+ "source": "wiki.warframe.com",
+ "tenet": {
+  "weapons": [
+   {
+    "en": "Tenet Ferrox",
+    "zh": "信条·铁晶磁轨炮",
+    "element": "radiation",
+    "element_zh": "辐射",
+    "pct": 36.5
+   },
+   {
+    "en": "Tenet Grigori",
+    "zh": "信条·格里高利",
+    "element": "impact",
+    "element_zh": "冲击",
+    "pct": 38.1
+   },
+   {
+    "en": "Tenet Livia",
+    "zh": "信条·莉薇娅",
+    "element": "heat",
+    "element_zh": "火焰",
+    "pct": 25.0
+   },
+   {
+    "en": "Tenet Exec",
+    "zh": "信条·枢密",
+    "element": "electricity",
+    "element_zh": "电击",
+    "pct": 27.9
+   },
+   {
+    "en": "Tenet Agendus",
+    "zh": "信条·集议",
+    "element": "magnetic",
+    "element_zh": "磁力",
+    "pct": 30.6
+   }
+  ],
+  "batch": null,
+  "next": 1797465600.0
+ },
+ "coda": {
+  "weapons": [
+   {
+    "en": "Coda Bassocyst",
+    "zh": "终幕·低音爆囊",
+    "element": "impact",
+    "element_zh": "冲击",
+    "pct": 29.3
+   },
+   {
+    "en": "Coda Bubonico",
+    "zh": "终幕·横痃重炮",
+    "element": "cold",
+    "element_zh": "冰冻",
+    "pct": 31.4
+   },
+   {
+    "en": "Coda Caustacyst",
+    "zh": "终幕·灼蚀变体镰",
+    "element": "magnetic",
+    "element_zh": "磁力",
+    "pct": 26.6
+   },
+   {
+    "en": "Coda Hirudo",
+    "zh": "终幕·蚂蟥",
+    "element": "cold",
+    "element_zh": "冰冻",
+    "pct": 25.2
+   },
+   {
+    "en": "Coda Pathocyst",
+    "zh": "终幕·病囊飞刃",
+    "element": "toxin",
+    "element_zh": "毒素",
+    "pct": 25.1
+   },
+   {
+    "en": "Coda Synapse",
+    "zh": "终幕·突触生化枪",
+    "element": "cold",
+    "element_zh": "冰冻",
+    "pct": 25.6
+   },
+   {
+    "en": "Coda Tysis",
+    "zh": "终幕·啐沫者",
+    "element": "electricity",
+    "element_zh": "电击",
+    "pct": 25.1
+   }
+  ],
+  "batch": "B",
+  "next": 1797552000.0
+ }
+}
