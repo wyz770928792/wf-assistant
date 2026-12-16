@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""遗物兑换路径：官方 worldState 瓦齐娅轮换 + 官方页面确认的兑换方式"""
+"""遗物兑换路径：官方 worldState 瓦奇娅轮换 + 官方页面确认的兑换方式"""
 import json
 import os
 import sys
@@ -7,10 +7,10 @@ import time
 
 # 官方页面确认的兑换方式（来源：warframe.com Prime Resurgence / Prime Legends 页）
 EXCHANGE_PATHS = [
-    ("瓦齐娅（Prime 重生）", "用精华（Aya）兑换当前轮换的 Vault 遗物"),
+    ("瓦奇娅（Prime 重生）", "用精华（Aya）兑换当前轮换的 Vault 遗物"),
     ("集团遗物包", "用集团声望购买遗物包（随机遗物，不能指定）"),
     ("游戏内商城", "用白金购买遗物包（随机遗物，不能指定）"),
-    ("卡图拉斯特（佩里塔）", "用切割之刃集团声望购买遗物（轮换库存）"),
+    ("卡图拉斯特（佩里塔）", "用裂刃部落集团声望购买遗物（轮换库存）"),
     ("玩家交易", "遗物可与其他玩家交易（火星 Maroo 市集 / 道场）"),
 ]
 
@@ -33,7 +33,7 @@ def _load_relic_un():
 
 
 def varzia_relics(ttl=600):
-    """当前瓦齐娅轮换可兑换的遗物基础名集合（带缓存）"""
+    """当前瓦奇娅轮换可兑换的遗物基础名集合（带缓存）"""
     if time.time() - _VARZIA["ts"] < ttl and _VARZIA["relics"]:
         return _VARZIA["relics"]
     relics = set()
@@ -70,9 +70,9 @@ def exchange_info(base, vaulted):
     except Exception:
         pass
     if varzia_hit:
-        note = "该遗物当前在瓦齐娅轮换中 → 可用精华兑换（确认于官方 worldState）"
+        note = "该遗物当前在瓦奇娅轮换中 → 可用精华兑换（确认于官方 worldState）"
     elif vaulted:
-        note = "已绝版：未在本次瓦齐娅轮换中 → 兑换途径：无（只能等轮换或玩家交易）"
+        note = "已绝版：未在本次瓦奇娅轮换中 → 兑换途径：无（只能等轮换或玩家交易）"
     else:
         note = "当前版本遗物：任务可掉落；兑换途径：无（遗物包只能随机开出）"
     return {"paths": paths, "varzia": varzia_hit, "note": note}
