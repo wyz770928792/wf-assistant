@@ -7,7 +7,7 @@ URL = "https://api.warframe.com/cdn/worldState.php"
 HEADERS = {"User-Agent": "Mozilla/5.0 Chrome/158.0.0.0", "Accept": "application/json"}
 
 MISSION = {
-    # 官方中文任务名（来自 warframe-worldstate-data 中文数据，已转简体）
+    # 官方中文任务名（warframe-worldstate-data 中文数据 + 官方更新公告，已转简体）
     "MT_SURVIVAL": "生存",
     "MT_DEFENSE": "防御",
     "MT_MOBILE_DEFENSE": "移动防御",
@@ -33,8 +33,10 @@ MISSION = {
     "MT_LANDSCAPE": "自由探索",
     "MT_VOID_CASCADE": "虚空覆涌",
     "MT_CORRUPTION": "虚空洪流",
-    "MT_ENDLESS_CAPTURE": "Legacyte Harvest",
-    "MT_ASCENSION": "Ascension",
+    "MT_ENDLESS_CAPTURE": "传承种收割",
+    "MT_ASCENSION": "扬升",
+    "MT_CONVOY_DEFENSE": "车队",
+    "MT_HELL_SCRUB": "地狱净化",
     "MT_DEFAULT": "未知",
 }
 
@@ -71,47 +73,65 @@ def reset_cache():
 
 
 def node_label(node_id):
-    """节点 ID → '星球·节点名'（官方中文星球名 + 节点英文名）"""
+    """节点 ID → '星球·节点名'（官方中文星球名 + 节点名）"""
     if not node_id:
         return None
     d = _load_nodes().get(node_id)
     if not d:
         return None
-    return f"{d[0]}·{d[1]}"
+    planet, node = (d + ["", ""])[:2]
+    if planet and node:
+        return f"{planet}·{node}"
+    return planet or node or None
 
 
 def mission_name(code):
     """任务代码 → 名称；未知代码显示原始名（不编造）"""
     if not code:
         return "未知"
-    if code in MISSION:
-        return MISSION[code]
-    return code.replace("MT_", "", 1)
+    c = str(code)
+    if c in MISSION:
+        return MISSION[c]
+    if ("MT_" + c) in MISSION:
+        return MISSION["MT_" + c]
+    return c.replace("MT_", "", 1)
 
 MODIFIER = {
-    "SORTIE_MODIFIER_HAZARD_MAGNETIC": "磁场干扰",
-    "SORTIE_MODIFIER_ARMOR": "强化护甲",
-    "SORTIE_MODIFIER_SHIELDS": "强化护盾",
-    "SORTIE_MODIFIER_EXIMUS": "精英敌人",
-    "SORTIE_MODIFIER_ENERGY": "能量消耗",
-    "SORTIE_MODIFIER_RADIATION": "辐射伤害",
-    "SORTIE_MODIFIER_FIRE": "火焰伤害",
-    "SORTIE_MODIFIER_FREEZE": "冰冻伤害",
-    "SORTIE_MODIFIER_ELECTRICITY": "电击伤害",
-    "SORTIE_MODIFIER_TOXIN": "毒素伤害",
-    "SORTIE_MODIFIER_POISON": "毒素伤害",
-    "SORTIE_MODIFIER_NO_SHIELDS": "无护盾",
-    "SORTIE_MODIFIER_LOW_ENERGY": "低能量",
-    "SORTIE_MODIFIER_TIME_LIMIT": "时限",
-    "SORTIE_MODIFIER_AUGMENTED_ENEMY_ARMOR": "强化敌人护甲",
+    # 官方中文词缀（warframe-worldstate-data 中文数据，已转简体）
+    "SORTIE_MODIFIER_HAZARD_MAGNETIC": "电磁异常",
     "SORTIE_MODIFIER_HAZARD_RADIATION": "辐射灾害",
-    "SORTIE_MODIFIER_HAZARD_FIRE": "火焰灾害",
-    "SORTIE_MODIFIER_HAZARD_COLD": "冰冻灾害",
+    "SORTIE_MODIFIER_HAZARD_FIRE": "环境危害：火灾",
+    "SORTIE_MODIFIER_HAZARD_COLD": "极度寒冷",
+    "SORTIE_MODIFIER_HAZARD_ICE": "低温外泄",
+    "SORTIE_MODIFIER_HAZARD_FOG": "浓雾",
     "SORTIE_MODIFIER_HAZARD_ELECTRICITY": "电击灾害",
     "SORTIE_MODIFIER_HAZARD_TOXIN": "毒素灾害",
-    "SORTIE_MODIFIER_IMPACT": "冲击伤害",
-    "SORTIE_MODIFIER_SLASH": "切割伤害",
-    "SORTIE_MODIFIER_PUNCTURE": "穿刺伤害",
+    "SORTIE_MODIFIER_ARMOR": "敌人护甲强化",
+    "SORTIE_MODIFIER_SHIELDS": "敌人护盾强化",
+    "SORTIE_MODIFIER_EXIMUS": "卓越者大本营",
+    "SORTIE_MODIFIER_LOW_ENERGY": "能量减少",
+    "SORTIE_MODIFIER_ENERGY": "能量消耗",
+    "SORTIE_MODIFIER_MAGNETIC": "敌人元素强化（磁力）",
+    "SORTIE_MODIFIER_CORROSIVE": "敌人元素强化（腐蚀）",
+    "SORTIE_MODIFIER_VIRAL": "敌人元素强化（病毒）",
+    "SORTIE_MODIFIER_ELECTRICITY": "敌人元素强化（电击）",
+    "SORTIE_MODIFIER_RADIATION": "敌人元素强化（辐射）",
+    "SORTIE_MODIFIER_GAS": "敌人元素强化（毒气）",
+    "SORTIE_MODIFIER_FIRE": "敌人元素强化（火焰）",
+    "SORTIE_MODIFIER_EXPLOSION": "敌人元素强化（爆炸）",
+    "SORTIE_MODIFIER_FREEZE": "敌人元素强化（冰冻）",
+    "SORTIE_MODIFIER_TOXIN": "敌人元素强化（毒素）",
+    "SORTIE_MODIFIER_POISON": "敌人元素强化（毒素）",
+    "SORTIE_MODIFIER_IMPACT": "敌人物理强化（冲击）",
+    "SORTIE_MODIFIER_SLASH": "敌人物理强化（切割）",
+    "SORTIE_MODIFIER_PUNCTURE": "敌人物理强化（穿刺）",
+    "SORTIE_MODIFIER_SECONDARY_ONLY": "次要武器限定",
+    "SORTIE_MODIFIER_SHOTGUN_ONLY": "霰弹枪限定",
+    "SORTIE_MODIFIER_SNIPER_ONLY": "狙击枪限定",
+    "SORTIE_MODIFIER_RIFLE_ONLY": "突击步枪限定",
+    "SORTIE_MODIFIER_MELEE_ONLY": "近战限定",
+    "SORTIE_MODIFIER_BOW_ONLY": "弓箭限定",
+    "SORTIE_MODIFIER_TIME_LIMIT": "时限",
     "SORTIE_MODIFIER_HYDRAULIC": "液压",
 }
 
@@ -121,18 +141,32 @@ VOID_TIER = {
 }
 
 BOSS = {
+    # 官方中文（官服/国际服沿用英文头目名 + 中文称谓）
     "SORTIE_BOSS_JACKAL": "豺狼",
-    "SORTIE_BOSS_VOR": "沃尔",
-    "SORTIE_BOSS_KRIL": "克里尔",
-    "SORTIE_BOSS_AMBULAS": "安布拉斯",
-    "SORTIE_BOSS_TYL_REGOR": "提尔·雷戈尔",
+    "SORTIE_BOSS_VOR": "Vor 上尉",
+    "SORTIE_BOSS_KRIL": "Lech Kril 中尉",
+    "SORTIE_BOSS_AMBULAS": "Ambulas",
+    "SORTIE_BOSS_TYL": "Tyl Regor",
+    "SORTIE_BOSS_TYL_REGOR": "Tyl Regor",
     "SORTIE_BOSS_RAPTOR": "猛禽",
-    "SORTIE_BOSS_LEPHANTIS": "雷凡提斯",
-    "SORTIE_BOSS_VAY_HEK": "瓦黑克",
-    "SORTIE_BOSS_KELA_DE_THAYM": "凯拉·德·塞姆",
-    "SORTIE_BOSS_ALAD_V": "阿拉德五世",
+    "SORTIE_BOSS_LEPHANTIS": "Lephantis",
+    "SORTIE_BOSS_HEK": "Vay Hek 委员",
+    "SORTIE_BOSS_VAY_HEK": "Vay Hek 委员",
+    "SORTIE_BOSS_KELA": "Kela De Thaym",
+    "SORTIE_BOSS_KELA_DE_THAYM": "Kela De Thaym",
+    "SORTIE_BOSS_ALAD": "Alad V",
+    "SORTIE_BOSS_ALAD_V": "Alad V",
+    "SORTIE_BOSS_NEF": "Nef Anyo",
     "SORTIE_BOSS_THE_SERGEANT": "中士",
-    "SORTIE_BOSS_HYENA": "鬣狗",
+    "SORTIE_BOSS_HYENA": "鬣狗群",
+    "SORTIE_BOSS_RUK": "Sargas Ruk 将军",
+    "SORTIE_BOSS_PHORID": "Phorid",
+    "SORTIE_BOSS_INFALAD": "异融者 Alad V",
+    "SORTIE_BOSS_CORRUPTED_VOR": "堕落 Vor",
+    "SORTIE_BOSS_BOREAL": "诡文枭主",
+    "SORTIE_BOSS_AMAR": "欺谋狼主",
+    "SORTIE_BOSS_NIRA": "混沌蛇主",
+    "SORTIE_BOSS_PAAZUL": "帕祖",
     "SORTIE_BOSS_SPRAG": "斯普拉格",
     "SORTIE_BOSS_SPRAG_AND_VEN'KRA": "斯普拉格与温克拉",
 }
@@ -178,7 +212,7 @@ def cycles(d):
     now = time.time()
     out = {}
 
-    # 希图斯（夜灵平原）：赏金到期 = 夜晚结束
+    # 希图斯（夜灵平野）：赏金到期 = 夜晚结束
     cet_exp = None
     for sm in (d.get("SyndicateMissions") or []):
         if sm.get("Tag") == "CetusSyndicate":
@@ -190,7 +224,7 @@ def cycles(d):
         left = (to_night_end - 3000) if day else to_night_end
         out["cetus"] = {"state": "白天" if day else "夜晚", "left": _fmt(left)}
         # 魔胎之境：与希图斯同步，Fass = 白天
-        out["cambion"] = {"state": "Fass" if day else "Vome", "left": _fmt(left)}
+        out["cambion"] = {"state": "Fass（白天）" if day else "Vome（夜晚）", "left": _fmt(left)}
 
     # 奥布山谷：固定循环 26分40秒（温暖 6分40秒 + 寒冷 20分）
     lstart = 1770234408  # 2026-02-04T19:46:48Z
