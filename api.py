@@ -1,18 +1,88 @@
 # -*- coding: utf-8 -*-
 """warframe.market API 封装（全部纯 HTTP，带 JWT，遵守 3 请求/秒）"""
-import time, json, re, os, threading
+import time, json, re, os, threading, random
 import requests
 import auth
+import config
 
 API = "https://api.warframe.market/v2"
 _last = [0.0]
 _LOCK = threading.Lock()
 
 AUTH_EXPIRED_MSG = "登录已过期或未登录：点右上角「登录 / 刷新令牌」重新登录"
+APP_TAG = "[WF-Assistant]"
+
+# 官方服务条款 §11：API ≤ 3 次/秒（_throttle 已串行限制）；拍卖相关请求 ≤ 10 次/分钟
+AUCTION_LIMIT_PER_MIN = 9          # 留 1 次余量
+_AUCTION_TS = []
+_AUCTION_CACHE = {}
 
 
 class AuthError(RuntimeError):
     """登录失效 / 未登录（401/403）"""
+
+
+class RateLimitError(RuntimeError):
+    """被限流（429/509）或拍卖请求超频，自动退避后仍失败"""
+
+
+def _backoff_sleep(attempt):
+    """429/509 退避（带抖动）：4s → 12s → 30s → 45s"""
+    base = (4, 12, 30, 45)[min(attempt, 3)]
+    time.sleep(base + random.uniform(0, 2))
+
+
+def _get(url, headers=None, timeout=20, retries=2):
+    """GET 封装：429/509 自动退避重试（最多 retries 次），网络异常只重试一次"""
+    r = None
+    for attempt in range(retries + 1):
+        try:
+            r = requests.get(url, headers=headers or auth.headers(), timeout=timeout)
+        except Exception:
+            if attempt >= 1:
+                raise
+            time.sleep(1.5 + random.uniform(0, 1))
+            continue
+        if r.status_code in (429, 509):
+            if attempt < retries:
+                try:
+                    config.log.warning(f"被限流（{r.status_code}），退避重试 {attempt + 1}/2：{url[:70]}")
+                except Exception:
+                    pass
+                _backoff_sleep(attempt)
+                continue
+            raise RateLimitError("被 warframe.market 限流了（429/509），已自动退避仍失败，过一会儿再试")
+        return r
+    return r
+
+
+def _send(method, url, json_body=None, timeout=20, retries=2):
+    """POST/PATCH/DELETE 封装：429/509 自动退避重试；网络异常不自动重试（避免重复下单）"""
+    r = None
+    for attempt in range(retries + 1):
+        r = requests.request(method, url, headers=auth.headers(), json=json_body, timeout=timeout)
+        if r.status_code in (429, 509):
+            if attempt < retries:
+                _backoff_sleep(attempt)
+                continue
+            raise RateLimitError("被 warframe.market 限流了（429/509），已自动退避仍失败，过一会儿再试")
+        return r
+    return r
+
+
+def _auction_throttle():
+    """拍卖相关请求限速：官方 TOS 规定 ≤ 10 次/分钟（留 1 次余量；仍受 3 次/秒总限制）"""
+    while True:
+        now = time.time()
+        ts = [t for t in _AUCTION_TS if now - t < 60]
+        _AUCTION_TS[:] = ts
+        if len(ts) < AUCTION_LIMIT_PER_MIN:
+            _AUCTION_TS.append(now)
+            return
+        wait = 60 - (now - ts[0]) + 0.5
+        if wait > 20:
+            raise RateLimitError(f"拍卖查询太频繁了（官方限制 10 次/分钟），请 {int(wait)} 秒后再试")
+        time.sleep(wait)
 
 
 def _friendly_err(r):
@@ -70,9 +140,9 @@ def _fetch_rules():
     fetched = {}
     cache = os.path.join(os.path.expandvars(r"%LOCALAPPDATA%"), "WF助手", "item_rules.json")
     try:
-        r = requests.get(f"{API}/items",
-                         headers={"User-Agent": auth.APP_UA, "Accept": "application/json"},
-                         timeout=60)
+        r = _get(f"{API}/items",
+                 headers={"User-Agent": auth.APP_UA, "Accept": "application/json"},
+                 timeout=60)
         for it in (r.json().get("data") or []):
             st = it.get("subtypes") or []
             bulk = bool(it.get("bulkTradable"))
@@ -175,7 +245,7 @@ def query_price(name_or_slug, rank=None, subtype=None):
             raise ValueError("没找到这个物品，试试下面的候选，或换个写法")
     h = {"User-Agent": auth.APP_UA, "Accept": "application/json",
          "Platform": "pc", "Language": "zh-hans"}
-    d = requests.get(f"{API}/orders/item/{slug}", headers=h, timeout=30).json()
+    d = _get(f"{API}/orders/item/{slug}", headers=h, timeout=30).json()
     data = d.get("data") or []
     if not data:
         raise ValueError("未找到该物品，请换个写法（中英文名都行，如 Nova Prime 一套 / nova_prime_set）")
@@ -324,7 +394,7 @@ def create_order(item_id, price, quantity=1, rank=None, subtype=None, per_trade=
             pt -= 1
         body["perTrade"] = pt
     try:
-        r = requests.post(f"{API}/order", headers=auth.headers(), json=body, timeout=20)
+        r = _send("POST", f"{API}/order", body)
         if r.status_code in (200, 201):
             oid = ((r.json().get("data") or {}).get("id")) or ""
             return True, oid
@@ -338,8 +408,7 @@ def update_order(order_id, platinum):
         return False, AUTH_EXPIRED_MSG
     _throttle()
     try:
-        r = requests.patch(f"{API}/order/{order_id}", headers=auth.headers(),
-                           json={"platinum": int(platinum)}, timeout=20)
+        r = _send("PATCH", f"{API}/order/{order_id}", {"platinum": int(platinum)})
         if r.status_code in (200, 201):
             return True, str(r.status_code)
         return False, _friendly_err(r)
@@ -352,7 +421,7 @@ def delete_order(order_id):
         return False, AUTH_EXPIRED_MSG
     _throttle()
     try:
-        r = requests.delete(f"{API}/order/{order_id}", headers=auth.headers(), timeout=20)
+        r = _send("DELETE", f"{API}/order/{order_id}")
         if r.status_code in (200, 201, 204):
             return True, str(r.status_code)
         return False, _friendly_err(r)
@@ -366,8 +435,7 @@ def close_order(order_id):
         return False, AUTH_EXPIRED_MSG
     _throttle()
     try:
-        r = requests.post(f"{API}/order/{order_id}/close", headers=auth.headers(),
-                          json={}, timeout=20)
+        r = _send("POST", f"{API}/order/{order_id}/close", {})
         if r.status_code in (200, 201):
             return True, str(r.status_code)
         return False, _friendly_err(r)
@@ -381,7 +449,7 @@ def order_book(slug, limit=20, rank=None, subtype=None):
     h = {"User-Agent": auth.APP_UA, "Accept": "application/json",
          "Platform": "pc", "Language": "zh-hans"}
     try:
-        d = requests.get(f"{API}/orders/item/{slug}", headers=h, timeout=30).json()
+        d = _get(f"{API}/orders/item/{slug}", headers=h, timeout=30).json()
     except Exception:
         return []
     data = d.get("data") or []
@@ -401,17 +469,48 @@ def order_book(slug, limit=20, rank=None, subtype=None):
     return sells[:limit]
 
 
-def buy_message(item_en_name, seller, price, rank=None, item_zh_name=None):
-    """生成购买私聊：中英双语，附带商品中英文名"""
-    zh = (item_zh_name or "").strip()
-    if zh and zh.lower() != (item_en_name or "").lower():
-        item_txt = f"{zh} / {item_en_name}"
+# 遗物品质等子类型 → 官网密语里的英文前缀（如 "Intact Axi K14 Relic"）
+SUBTYPE_EN = {
+    "intact": "Intact", "exceptional": "Exceptional", "flawless": "Flawless", "radiant": "Radiant",
+    "unrevealed": "Unrevealed", "revealed": "Revealed",
+    "atragraph": "Atragraph", "blueprint": "Blueprint", "crafted": "Crafted",
+    "basic": "Basic", "adorned": "Adorned", "magnificent": "Magnificent",
+    "small": "Small", "medium": "Medium", "large": "Large",
+}
+
+
+def _order_item_label(item_en_name, rank=None, subtype=None):
+    """按官网复制密语的写法拼物品名：
+    普通：Axi K14 Relic ／ 遗物：Intact Axi K14 Relic ／ Mod：Primed Continuity (rank 0)"""
+    name = (item_en_name or "").strip()
+    sub = SUBTYPE_EN.get(str(subtype or "").lower(), "")
+    if rank is not None:
+        label = f"{name} (rank {int(rank)})"
+        return f"{sub} {label}".strip() if sub else label
+    return f"{sub} {name}".strip() if sub else name
+
+
+def buy_message(item_en_name, seller, price, rank=None, item_zh_name=None,
+                subtype=None, quantity=1):
+    """生成联系卖家的私聊：**官网标准复制密语格式 + 应用名**
+
+    官方服务条款 §5：复制/粘贴信息必须按网站原样使用；§11：应用必须以网站相同格式提供并包含应用名。
+    官网实际格式（2026-12 抓取）：
+      /w 玩家名 Hi! I want to buy: "Intact Axi K14 Relic" for 10 platinum. (warframe.market)
+      批量：/w 玩家名 Hi! I want to buy: x6 "Intact Axi K14 Relic " for 60 platinum. (warframe.market)
+      Mod：/w 玩家名 Hi! I want to buy: "Primed Continuity (rank 0)" for 20 platinum. (warframe.market)
+    """
+    label = _order_item_label(item_en_name, rank=rank, subtype=subtype)
+    try:
+        qty = max(1, int(quantity or 1))
+        p = int(price)
+    except Exception:
+        qty, p = 1, price
+    if qty > 1:
+        msg = f'Hi! I want to buy: x{qty} "{label} " for {p * qty} platinum. (warframe.market) {APP_TAG}'
     else:
-        item_txt = item_en_name or ""
-    rank_zh = f"（等级 {rank}）" if rank is not None else ""
-    rank_en = f" (rank {rank})" if rank is not None else ""
-    return (f'/w {seller} 你好！我想购买「{item_txt}」{rank_zh}，{price} 白金。'
-            f'Hi! I\'d like to buy "{item_en_name}"{rank_en} for {price} platinum.')
+        msg = f'Hi! I want to buy: "{label}" for {p} platinum. (warframe.market) {APP_TAG}'
+    return f"/w {seller} {msg}"
 
 
 def my_orders():
@@ -420,7 +519,7 @@ def my_orders():
         raise AuthError(AUTH_EXPIRED_MSG)
     _throttle()
     try:
-        r = requests.get(f"{API}/orders/my", headers=auth.headers(), timeout=20)
+        r = _get(f"{API}/orders/my", headers=auth.headers(), timeout=20)
     except Exception as e:
         raise RuntimeError(f"网络错误：{str(e)[:60]}")
     if r.status_code in (401, 403):
@@ -436,7 +535,7 @@ def unread_notifications():
         raise AuthError(AUTH_EXPIRED_MSG)
     _throttle()
     try:
-        r = requests.get(f"{API}/me", headers=auth.headers(), timeout=20)
+        r = _get(f"{API}/me", headers=auth.headers(), timeout=20)
     except Exception:
         return None
     if r.status_code in (401, 403):
@@ -457,7 +556,7 @@ def price_by_status(slug, rank=None, subtype=None, side="sell"):
     h = {"User-Agent": auth.APP_UA, "Accept": "application/json",
          "Platform": "pc", "Language": "zh-hans"}
     _throttle()
-    d = requests.get(f"{API}/orders/item/{slug}", headers=h, timeout=30).json()
+    d = _get(f"{API}/orders/item/{slug}", headers=h, timeout=30).json()
     data = d.get("data") or []
     if side == "buy":
         orders = [o for o in data if o.get("type") == "buy" and o.get("visible")]
@@ -494,7 +593,7 @@ def my_user_id():
     try:
         h = {"User-Agent": auth.APP_UA, "Accept": "application/json"}
         h.update(auth.headers())
-        r = requests.get(f"{API}/me", headers=h, timeout=15)
+        r = _get(f"{API}/me", headers=h, timeout=15)
         uid = (r.json().get("data") or {}).get("id")
         if uid:
             _MY_ID.update(id=uid, ts=now)
@@ -508,7 +607,7 @@ def sell_price_list(slug, rank=None, exclude_me=True, subtype=None):
     h = {"User-Agent": auth.APP_UA, "Accept": "application/json",
          "Platform": "pc", "Language": "zh-hans"}
     _throttle()
-    d = requests.get(f"{API}/orders/item/{slug}", headers=h, timeout=30).json()
+    d = _get(f"{API}/orders/item/{slug}", headers=h, timeout=30).json()
     data = d.get("data") or []
     sells = [o for o in data if o.get("type") == "sell" and o.get("visible")]
     if rank is not None:
@@ -659,6 +758,7 @@ def _weapon_distribution(weapon_slug):
 
 def _query_riven_auctions(weapon_slug, positive_stats=None, negative_stats=None,
                           sort_by="price_asc"):
+    """紫卡拍卖查询：拍卖接口限 10 次/分钟（_auction_throttle）+ 结果缓存 45 秒"""
     _throttle()
     url = (f"{V1_API}/auctions/search?type=riven&weapon_url_name={weapon_slug}"
            f"&sort_by={sort_by}")
@@ -666,13 +766,22 @@ def _query_riven_auctions(weapon_slug, positive_stats=None, negative_stats=None,
         url += "&positive_stats=" + ",".join(positive_stats)
     if negative_stats:
         url += "&negative_stats=" + ",".join(negative_stats)
+    now = time.time()
+    hit = _AUCTION_CACHE.get(url)
+    if hit and now - hit[0] < 45:
+        return hit[1]
     try:
-        r = requests.get(url, headers=auth.headers(), timeout=20)
-        if r.status_code == 429:          # 被限流：等 2 秒重试一次
-            time.sleep(2.0)
-            r = requests.get(url, headers=auth.headers(), timeout=20)
+        _auction_throttle()
+        r = _get(url, headers=auth.headers(), timeout=20)
         d = r.json()
-        return d.get("payload", {}).get("auctions", []) or []
+        aucs = d.get("payload", {}).get("auctions", []) or []
+        _AUCTION_CACHE[url] = (now, aucs)
+        if len(_AUCTION_CACHE) > 80:
+            for k in list(_AUCTION_CACHE)[:20]:
+                _AUCTION_CACHE.pop(k, None)
+        return aucs
+    except RateLimitError:
+        raise
     except Exception:
         return []
 
@@ -746,7 +855,10 @@ def riven_market_rating(pref):
 
 
 def contact_message(auction, kind):
-    """生成交易私聊：中英双语，含商品中英文名（紫卡 / 玄骸）"""
+    """生成拍卖联系卖家的私聊：沿用官网标准句式 + 提及 warframe.market + 应用名
+
+    （TOS §5：自定义信息需价格/物品正确并提及本网站；§11：含应用名）
+    """
     it = auction.get("item") or {}
     owner = auction.get("owner") or {}
     seller = owner.get("ingame_name", "")
@@ -757,24 +869,20 @@ def contact_message(auction, kind):
     if kind == "riven":
         raw = it.get("name") or ""
         name = "-".join(p[:1].upper() + p[1:] for p in raw.split("-")) if raw else ""
-        mod_rank = it.get("mod_rank", 0)
-        rr = it.get("re_rolls")
-        rr_zh = f"，洗 {rr} 次" if rr is not None else ""
-        return (f'/w {seller} 你好！我想购买紫卡「{name}」（{zh_name} / {en_name}，'
-                f'等级 {mod_rank}{rr_zh}），{price} 白金。'
-                f'Hi! I\'d like to buy riven "{name}" for {price} platinum.')
+        label = f"{name} ({en_name})" if name else en_name
+        return (f'/w {seller} Hi! I want to buy: "{label}" for {price} platinum. '
+                f'(warframe.market) {APP_TAG}')
     dmg = it.get("damage", "?")
     el_en = str(it.get("element", "")).capitalize()
-    el_zh = ELEMENTS_ZH.get(str(it.get("element", "")).lower(), el_en)
-    return (f'/w {seller} 你好！我想购买「{zh_name} / {en_name}」'
-            f'（{dmg}% {el_zh} / {el_en}），{price} 白金。'
-            f'Hi! I\'d like to buy "{en_name} ({dmg}% {el_en})" for {price} platinum.')
+    detail = f"{en_name} ({dmg}% {el_en})"
+    return (f'/w {seller} Hi! I want to buy: "{detail}" for {price} platinum. '
+            f'(warframe.market) {APP_TAG}')
 
 
 def _cached(key, url):
     if key not in _CACHE:
         _throttle()
-        d = requests.get(url, headers=auth.headers(), timeout=30).json()
+        d = _get(url, headers=auth.headers(), timeout=30).json()
         _CACHE[key] = d.get("data", []) or []
     return _CACHE[key]
 
@@ -812,12 +920,21 @@ def search_auctions(kind, weapon_slug, sort_by="price_asc", having_ephemera=Fals
         url += "&positive_stats=" + ",".join(positive_stats)
     if negative_stats:
         url += "&negative_stats=" + ",".join(negative_stats)
+    now = time.time()
+    hit = _AUCTION_CACHE.get(url)
+    if hit and now - hit[0] < 45:
+        return hit[1]
     try:
-        r = requests.get(url, headers=auth.headers(), timeout=20)
-        if r.status_code == 429:          # 被限流：等 2 秒重试一次
-            time.sleep(2.0)
-            r = requests.get(url, headers=auth.headers(), timeout=20)
+        _auction_throttle()
+        r = _get(url, headers=auth.headers(), timeout=20)
         d = r.json()
-        return d.get("payload", {}).get("auctions", []) or []
+        aucs = d.get("payload", {}).get("auctions", []) or []
+        _AUCTION_CACHE[url] = (now, aucs)
+        if len(_AUCTION_CACHE) > 80:
+            for k in list(_AUCTION_CACHE)[:20]:
+                _AUCTION_CACHE.pop(k, None)
+        return aucs
+    except RateLimitError:
+        raise
     except Exception:
         return []
