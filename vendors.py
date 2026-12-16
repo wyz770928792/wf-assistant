@@ -69,6 +69,17 @@ def _load_zh():
 
 
 # 常见但 WM 没有的物品（路径尾名 → 中文）
+# 英文名 → 官方中文名（Prime 配件/礼包；战甲名保留英文）
+_EN_NAME_FIX = {
+    "Navic Prime Sent Accessories": "Navic Prime 哨兵配件",
+    "Navic Prime Mask": "Navic Prime 面具",
+    "Navic Prime Tail": "Navic Prime 尾翼",
+    "Navic Prime Wings": "Navic Prime 翼",
+    "Spritsail Prime Armor Set": "斜帆 Prime 护甲套装",
+    "Spritsail Prime Armor": "斜帆 Prime 护甲",
+    "Sevagoth Hydroid Prime": "Sevagoth 与 Hydroid Prime",
+}
+
 _EXTRA_ZH = {
     "UtilityUnlocker": "战甲特殊功能槽连接器",
     "WeaponUtilityUnlocker": "武器特殊功能槽连接器",
@@ -174,12 +185,12 @@ def item_name(path):
         s = _specials(tail[3:])
         if s == tail[3:]:
             s = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", s)
-        return s
+        return _EN_NAME_FIX.get(s, s)
     out = _specials(tail)
     # 未匹配到的名字：拆驼峰（SevagothPrime → Sevagoth Prime）
     if out == tail:
         out = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", tail)
-    return out
+    return _EN_NAME_FIX.get(out, out)
 
 
 def _ts(v):
