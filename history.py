@@ -78,3 +78,61 @@ def clear():
         os.remove(FILE)
     except Exception:
         pass
+
+
+# ==================== 成交 / 下架记录 ====================
+TRADE_FILE = os.path.join(CONFIG_DIR, "trades.json")
+
+
+def _load_trades():
+    try:
+        with open(TRADE_FILE, encoding="utf-8") as f:
+            return json.load(f) or []
+    except Exception:
+        return []
+
+
+def record_trade(order, name=""):
+    """订单从「我的订单」消失（被买走 / 网页下架）时记一笔"""
+    try:
+        o = order or {}
+        item = {"ts": int(time.time()), "type": o.get("type") or "sell",
+                "name": name or (o.get("itemId") or "?")[:8],
+                "sub": o.get("subtype"), "rank": o.get("rank"),
+                "price": int(o.get("platinum") or 0), "qty": int(o.get("quantity") or 1)}
+        lst = _load_trades()
+        lst.insert(0, item)
+        with open(TRADE_FILE, "w", encoding="utf-8") as f:
+            json.dump(lst[:300], f, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def list_trades(limit=40):
+    return _load_trades()[:limit]
+
+
+def clear_trades():
+    try:
+        os.remove(TRADE_FILE)
+    except Exception:
+        pass
+
+
+def today_stats():
+    """今日：总单数 / 总白金；出售单数与白金"""
+    today = time.strftime("%Y-%m-%d")
+    n = total = sell_n = sell_total = 0
+    for t in _load_trades():
+        try:
+            if time.strftime("%Y-%m-%d", time.localtime(int(t.get("ts") or 0))) != today:
+                continue
+            amt = int(t.get("price") or 0) * int(t.get("qty") or 1)
+            n += 1
+            total += amt
+            if t.get("type") == "sell":
+                sell_n += 1
+                sell_total += amt
+        except Exception:
+            continue
+    return {"n": n, "total": total, "sell_n": sell_n, "sell_total": sell_total}
