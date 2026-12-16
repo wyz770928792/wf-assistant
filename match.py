@@ -2,11 +2,12 @@
 """物品名匹配（中文优先）：OCR 文字 → warframe.market slug / itemId
 依赖 /v2/items 返回的 i18n 中英文名。
 性能：物品表只加载一次（内存缓存），缓存文件存 %LOCALAPPDATA%。"""
-import os, re, json, difflib
+import os, re, json, difflib, time
 import requests
+import auth
 
 API = "https://api.warframe.market/v2"
-HEADERS = {"User-Agent": "Mozilla/5.0 Chrome/158.0", "Accept": "application/json",
+HEADERS = {"User-Agent": auth.APP_UA, "Accept": "application/json",
            "Platform": "pc", "Language": "zh-hans"}
 
 _APP_DIR = os.path.join(os.path.expandvars(r"%LOCALAPPDATA%"), "WF助手")
@@ -214,6 +215,8 @@ def load_items(force=False):
         return _ITEMS
     if os.path.exists(CACHE) and not force:
         try:
+            if time.time() - os.path.getmtime(CACHE) > 7 * 86400:
+                raise RuntimeError("items cache too old")     # 超过 7 天重新拉（新物品才会出现）
             with open(CACHE, encoding="utf-8") as f:
                 data = json.load(f)
             d = {k: tuple(v) for k, v in data.items()}
@@ -282,6 +285,47 @@ def _best_for(txt):
             r = max(r, 0.82)
         return (r, slug, iid, zh, en)
     return None
+
+def resolve_item(text):
+    """任意输入 → 唯一物品 (score, slug, itemId, zh, en)
+    先 _best_for；不行再走联想候选（短码 k14 / 核桃 k14 / A14 等），唯一命中才采用"""
+    m = _best_for(text)
+    if not m:
+        # 缓存超过 1 天且没匹配到 → 刷新一次物品表（可能出了新物品）
+        try:
+            if time.time() - os.path.getmtime(CACHE) > 86400:
+                load_items(force=True)
+                m = _best_for(text)
+        except Exception:
+            m = None
+    if m:
+        return m
+    try:
+        cands = search_items(text, 8)
+    except Exception:
+        cands = []
+    if len(cands) == 1:
+        zh, en, slug = cands[0]
+        q = _norm(text)
+        hay = _norm(zh) + " " + _norm(en) + " " + slug
+        # 去掉"核桃/遗物/一套/部件"等泛词后，核心词要出现在候选名里
+        q_core = re.sub(r"(核桃|遗物|一套|部件|蓝图|战甲|武器|紫卡|mod)", "", q)
+        # 必须「整串输入（或去掉泛词后的核心词）真的出现在候选名里」才采用
+        # （防止 信条·特拉 → 棱晶·特拉 这种只沾了两个字就被误配）
+        if q and len(q) >= 2 and (q in hay or (len(q_core) >= 3 and q_core in hay)):
+            meta = item_meta(slug)
+            if meta:
+                return (0.9, slug, meta[2], meta[0], meta[1])
+    return None
+
+
+def resolve_candidates(text, limit=8):
+    """解析失败时的候选列表 [(zh, en, slug)]"""
+    try:
+        return search_items(text, limit)
+    except Exception:
+        return []
+
 
 def item_meta(slug):
     """按 slug 返回 (中文名, 英文名, itemId, maxRank)；找不到返回 None"""
