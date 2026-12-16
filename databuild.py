@@ -39,18 +39,32 @@ PLANET_ZH = {
     "Jupiter": "木星", "Saturn": "土星", "Uranus": "天王星", "Neptune": "海王星",
     "Pluto": "冥王星", "Ceres": "谷神星", "Eris": "阋神星", "Sedna": "赛德娜",
     "Europa": "欧罗巴", "Lua": "月球", "Deimos": "火卫二", "Void": "虚空",
-    "Zariman": "扎里曼", "Höllvania": "霍勒维亚", "Hollvania": "霍勒维亚",
+    "Phobos": "火卫一", "Zariman": "扎里曼号",
+    "Höllvania": "霍瓦尼亚", "Hollvania": "霍瓦尼亚",
     "Kuva Fortress": "赤毒要塞", "Duviri": "双衍王境", "Fornax": "熔城",
-    "Perita": "佩里塔", "Tau": "Tau",
+    "Perita": "佩里塔", "Tau": "陶",
+    "Eris Mortem": "阋神星", "Sanctuary": "圣殿",
+    "Dark Refractory, Deimos": "火卫二·Dark Refractory",
+    "Veil Proxima": "面纱比邻星域", "Earth Proxima": "地球比邻星域",
+    "Venus Proxima": "金星比邻星域", "Saturn Proxima": "土星比邻星域",
+    "Neptune Proxima": "海王星比邻星域", "Pluto Proxima": "冥王星比邻星域",
 }
+# 官方中文任务类型（来自 warframe-worldstate-data 中文数据 + 官方更新公告）
 MODE_ZH = {
     "Survival": "生存", "Capture": "捕获", "Defense": "防御", "Interception": "拦截",
     "Excavation": "挖掘", "Spy": "间谍", "Exterminate": "歼灭", "Sabotage": "破坏",
-    "Mobile Defense": "移动防御", "Hijack": "劫持", "Disruption": "干扰",
+    "Mobile Defense": "移动防御", "Hijack": "劫持", "Disruption": "中断",
     "Defection": "叛逃", "Assassination": "刺杀", "Rescue": "救援",
-    "Arena": "竞技场", "Void Cascade": "虚空覆涌", "Alchemy": "炼金",
-    "Mirror Defense": "镜像防御", "Hive": "巢穴", "Pursuit": "追猎",
-    "Rush": "突袭", "Landscape": "开放地形", "Void Flood": "虚空洪流",
+    "Arena": "竞技场", "Void Cascade": "虚空覆涌", "Alchemy": "元素转换",
+    "Mirror Defense": "镜像防御", "Hive": "清巢", "Pursuit": "追击",
+    "Rush": "突袭", "Landscape": "自由探索", "Void Flood": "虚空洪流",
+    "Assault": "强袭", "Infested Salvage": "Infested资源回收", "Conclave": "武形秘仪",
+    "Sanctuary Onslaught": "圣殿突袭", "Skirmish": "前哨战", "The Circuit": "无尽回廊",
+    "Void Armageddon": "虚空决战", "Shrine Defense": "祈运坛防御",
+    "Ascension": "扬升", "Convoy": "车队", "Legacyte Harvest": "传承种收割",
+    "The Perita Rebellion": "佩里塔叛乱", "Follie's Hunt": "Follie 的狩猎",
+    "Caches": "藏匿物", "Normal": "普通", "Hard": "钢铁之路",
+    "Mayhem": "Mayhem", "Racket": "Racket",
 }
 
 MARK = ".data_updated"
@@ -287,8 +301,21 @@ def build_wiki(progress=None):
                 rec["tr"] = True
             if it.get("ducats"):
                 rec["dc"] = it["ducats"]
+            if it.get("marketCost"):
+                rec["mk"] = it["marketCost"]
+            if it.get("buildPrice"):
+                rec["bp"] = it["buildPrice"]
             if it.get("wikiaUrl"):
                 rec["w"] = it["wikiaUrl"]
+            WIKI_EXTRA = {"Axi Relic": "后纪遗物", "Lith Relic": "古纪遗物",
+                          "Meso Relic": "前纪遗物", "Neo Relic": "中纪遗物",
+                          "Requiem Relic": "安魂遗物", "Void Relic": "虚空遗物"}
+            if WIKI_EXTRA.get(rec.get("z") or ""):
+                rec["z"] = WIKI_EXTRA[rec["z"]]
+            if not rec.get("z"):
+                rec["z"] = WIKI_EXTRA.get(rec.get("n") or "", "")
+            if not rec.get("z"):
+                continue   # 没有中文名的内部条目（组件/套装隐藏项）不收录
             items.append(rec)
     if not items:
         return False
@@ -326,9 +353,28 @@ def build_relics(progress=None):
         return False
     zsrc = _tar_json(tf, "Relics.json") or []
     zh = _local_or_bundled("data_zh.json") or {}
-    en2zh = _local_or_bundled("data_en2zh.json") or {}
+    en2zh = dict(_local_or_bundled("data_en2zh.json") or {})
+    # 遗物奖励里常见但对照表缺的写法
+    _EXTRA_ZH = {
+        "Forma Blueprint": "Forma 蓝图",
+        "Exilus Weapon Adapter Blueprint": "武器特殊功能槽连接器蓝图",
+        "Exilus Warframe Adapter Blueprint": "战甲特殊功能槽连接器蓝图",
+        "Kuva": "赤毒",
+    }
+    for _k, _v in _EXTRA_ZH.items():
+        en2zh.setdefault(_k, _v)
 
-    # 遗物 uniqueName → 基础名（给瓦齐娅轮换识别用）
+    def rw_zh(item):
+        if not item:
+            return item
+        if item in en2zh:
+            return en2zh[item]
+        m = re.match(r"^(\d+)X\s+(.+)$", item)
+        if m:
+            return f"{m.group(1)}× {en2zh.get(m.group(2)) or m.group(2)}"
+        return item
+
+    # 遗物 uniqueName → 基础名（给瓦奇娅轮换识别用）
     un_map = {}
     for it in zsrc:
         name = it.get("name") or ""
@@ -424,7 +470,7 @@ def build_relics(progress=None):
         rewards = []
         for rw in rec["rewards"]:
             item = rw["item"]
-            rewards.append({"item": item, "zh": en2zh.get(item) or item,
+            rewards.append({"item": item, "zh": rw_zh(item),
                             "rarity": rw.get("rarity"), "chance": rw.get("chance")})
             by_item.setdefault(item, []).append(
                 {"relic": base, "rarity": rw.get("rarity"), "chance": rw.get("chance")})
@@ -432,6 +478,8 @@ def build_relics(progress=None):
                      "vaulted": rec["vaulted"], "rewards": rewards, "where": where}
     with open(os.path.join(out_dir(), "data_relics.json"), "w", encoding="utf-8") as f:
         json.dump({"relics": out, "by_item": by_item}, f, ensure_ascii=False)
+    with open(os.path.join(out_dir(), "data_en2zh.json"), "w", encoding="utf-8") as f:
+        json.dump(en2zh, f, ensure_ascii=False)
     if progress:
         progress(f"遗物已更新：{len(out)} 个遗物、{len(by_item)} 个部件")
     return True
@@ -467,6 +515,7 @@ def build_bounty(progress=None):
         "Orokin Reactor Blueprint": "奥罗金反应堆蓝图",
         "Exilus Warframe Adapter": "战甲特殊功能槽连接器",
         "Exilus Weapon Adapter": "武器特殊功能槽连接器",
+        "Encrypted Journal Fragment": "加密的日记碎片",
     }
     en2zh = _local_or_bundled("data_en2zh.json") or {}
 
@@ -491,12 +540,15 @@ def build_bounty(progress=None):
         m = re.match(r"^(.+?)\s*\((Radiant|Intact|Exceptional|Flawless)\)$", en)
         if m:
             return zh_name(m.group(1), depth + 1) + f"（{QUALITY[m.group(2)]}）"
-        # X Blueprint
+        # 遗物：Meso V21 Relic → 前纪 V21 遗物
+        mrel = re.match(r"^(Lith|Meso|Neo|Axi|Requiem)\s+([A-Za-z]?\d+\w*)\s+Relic$", en)
+        if mrel:
+            return f"{TIER_ZH.get(mrel.group(1), mrel.group(1))} {mrel.group(2)} 遗物"
+        # X Blueprint（战甲名等保留英文：Gyre Blueprint → Gyre 蓝图）
         m2 = re.match(r"^(.+?)\s+Blueprint$", en)
         if m2:
             b = zh_name(m2.group(1), depth + 1)
-            if b != m2.group(1):
-                return b + " 蓝图"
+            return b + " 蓝图"
         # 数量前缀
         m3 = re.match(r"^(\d+)X\s+(.+)$", en)
         if m3:
@@ -509,12 +561,12 @@ def build_bounty(progress=None):
         return en
 
     WORLDS = [
-        ("cetusBountyRewards", "cetus", "地球·希图斯（夜灵平原）"),
+        ("cetusBountyRewards", "cetus", "地球·希图斯（夜灵平野）"),
         ("solarisBountyRewards", "solaris", "金星·福尔图娜（奥布山谷）"),
         ("deimosRewards", "deimos", "火卫二·魔胎之境"),
-        ("entratiLabRewards", "entrati_lab", "火卫二·实验室"),
-        ("hexRewards", "hex", "霍勒维亚（1999）"),
-        ("zarimanRewards", "zariman", "扎里曼十号"),
+        ("entratiLabRewards", "entrati_lab", "火卫二·解剖圣所"),
+        ("hexRewards", "hex", "霍瓦尼亚（1999）"),
+        ("zarimanRewards", "zariman", "扎里曼号"),
     ]
 
     def parse_levels(s):
@@ -547,8 +599,130 @@ def build_bounty(progress=None):
     return True
 
 
+def build_sources(progress=None):
+    """重建 data_sources.json：物品出处（任务掉落 + 赏金奖励）"""
+    if progress:
+        progress("下载任务奖励表（出处）…")
+    out = {}
+
+    def iter_rewards(info):
+        rw = info.get("rewards")
+        if isinstance(rw, dict):
+            for rot, items in rw.items():
+                for it in items or []:
+                    yield rot, it
+        elif isinstance(rw, list):
+            for it in rw:
+                yield None, it
+
+    # 1) 任务掉落
+    raw = _get_multi([u + "missionRewards.json" for u in DD_SOURCES])
+    if raw:
+        try:
+            mr = json.loads(raw.decode("utf-8")).get("missionRewards") or {}
+        except Exception:
+            mr = {}
+        for planet, nodes in mr.items():
+            for node, info in nodes.items():
+                mode = info.get("gameMode") or ""
+                for rot, it in iter_rewards(info):
+                    nm = it.get("itemName") or ""
+                    if not nm:
+                        continue
+                    loc = f"{PLANET_ZH.get(planet, planet)}·{node}"
+                    if mode:
+                        loc += f"（{MODE_ZH.get(mode, mode)}）"
+                    if rot:
+                        loc += f" {rot} 轮"
+                    out.setdefault(nm, []).append({"src": "任务", "where": loc,
+                                                   "chance": it.get("chance")})
+
+    # 2) 赏金奖励
+    def parse_levels(s):
+        m = re.search(r"Level\s+(\d+)\s*-\s*(\d+)", s or "")
+        return f"{m.group(1)}-{m.group(2)}" if m else (s or "")
+
+    bnames = [("cetusBountyRewards.json", "地球·希图斯"),
+              ("solarisBountyRewards.json", "金星·福尔图娜"),
+              ("deimosRewards.json", "火卫二·魔胎之境"),
+              ("entratiLabRewards.json", "火卫二·解剖圣所"),
+              ("hexRewards.json", "霍瓦尼亚"),
+              ("zarimanRewards.json", "扎里曼号")]
+    for fn, world in bnames:
+        b = _get_multi([u + fn for u in DD_SOURCES])
+        if not b:
+            continue
+        try:
+            blob = json.loads(b.decode("utf-8"))
+        except Exception:
+            continue
+        lst = next((v for v in blob.values() if isinstance(v, list)), None)
+        if not lst:
+            continue
+        for bb in lst:
+            tier = parse_levels(bb.get("bountyLevel"))
+            for rot in ("A", "B", "C"):
+                for it in ((bb.get("rewards") or {}).get(rot) or []):
+                    nm = it.get("itemName") or ""
+                    if not nm:
+                        continue
+                    out.setdefault(nm, []).append(
+                        {"src": "赏金", "where": f"{world} {tier} {rot}轮",
+                         "chance": it.get("chance")})
+
+    # 去重 + 限条数（按概率降序）
+    clean = {}
+    for nm, lst in out.items():
+        seen = set()
+        arr = []
+        for x in lst:
+            k = (x.get("src"), x.get("where"))
+            if k in seen:
+                continue
+            seen.add(k)
+            arr.append(x)
+        arr.sort(key=lambda x: -(x.get("chance") or 0))
+        clean[nm] = arr[:12]
+    if not clean:
+        return False
+    with open(os.path.join(out_dir(), "data_sources.json"), "w", encoding="utf-8") as f:
+        json.dump({"by_item": clean}, f, ensure_ascii=False)
+    if progress:
+        progress(f"出处已更新：{len(clean)} 个物品")
+    return True
+
+
+NODE_PLANET_FIX = {
+    "Deimos": "火卫二", "Kuva 要塞": "赤毒要塞", "Uranus": "天王星", "Venus": "金星",
+    "歐羅巴": "欧罗巴", "火衛一": "火卫一", "穀神星": "谷神星", "賽德娜": "赛德娜",
+    "鬩神星": "阋神星", "面纱": "面纱比邻星域", "扎里曼": "扎里曼号",
+    "Tau": "陶", "Fornax": "熔城", "Perita": "佩里塔", "Eris Mortem": "阋神星",
+    "Sanctuary": "圣殿", "Dark Refractory, Deimos": "火卫二·Dark Refractory",
+    "Höllvania": "霍瓦尼亚", "Hollvania": "霍瓦尼亚", "Duviri": "双衍王境",
+    "Lua": "月球", "Void": "虚空", "Zariman": "扎里曼号",
+}
+NODE_NAME_FIX = {
+    "虛空": "虚空", "武形密儀": "武形秘仪", "武形密儀 奪取中樞": "武形秘仪 夺取中枢",
+    "武形密儀 團隊殲奪": "武形秘仪 团队歼夺", "武形密儀 殲奪": "武形秘仪 歼夺",
+    "指數之場": "指数之场", "指數之場 Pt 2": "指数之场 Pt 2",
+    "指數之場：耐久": "指数之场：耐久",
+    "戰術警報 : 雪球大戰!": "战术警报：雪球大战!",
+    "突击 Boss: Phorid": "突击头目：Phorid",
+    "Recall: Hunhullus": "回忆：Hunhullus",
+    "Recall: Dactolyst": "回忆：Dactolyst",
+    "Recall: Vanguard": "回忆：先锋",
+    "The Guilty": "The Guilty",
+    "Void Cascade": "虚空覆涌", "Survival": "生存", "Silica": "硅石", "Basalt": "玄武岩",
+    "Olive": "橄榄石", "Pebble": "卵石", "Coral": "珊瑚石", "Garnet": "石榴石",
+    "Assassination": "刺杀", "Exterminate": "歼灭", "Spy": "间谍", "Defense": "防御",
+    "Capture": "捕获", "Rescue": "救援", "Interception": "拦截", "Sabotage": "破坏",
+    "Disruption": "中断", "Mobile Defense": "移动防御", "Excavation": "挖掘",
+}
+NODE_PLANET_EXTRA = {"熔城", "佩里塔", "陶"}
+
+
 def build_nodes(progress=None):
-    """重建 data_nodes.json"""
+    """重建 data_nodes.json（官方中文星球 + 节点名；含 Tau 节点）"""
     if progress:
         progress("下载节点数据…")
     raw = _get_multi([u + "zh/solNodes.json" for u in WD_SOURCES])
@@ -558,15 +732,51 @@ def build_nodes(progress=None):
         zh = json.loads(raw.decode("utf-8"))
     except Exception:
         return False
+    en = {}
+    raw_en = _get_multi([u + "solNodes.json" for u in WD_SOURCES])
+    if raw_en:
+        try:
+            en = json.loads(raw_en.decode("utf-8"))
+        except Exception:
+            en = {}
+    src = dict(en or {})
+    src.update(zh or {})
+    TAU_NODES = {
+        "TauNode104": ["熔城", "虚空覆涌"],
+        "TauNode124": ["熔城", "生存"],
+        "TauNode155": ["佩里塔", "硅石"],
+        "TauNode156": ["佩里塔", "玄武岩"],
+    }
     out = {}
-    for k, v in zh.items():
+    for k, v in src.items():
+        if k in TAU_NODES:
+            out[k] = TAU_NODES[k]
+            continue
         val = (v or {}).get("value") or ""
         m = re.match(r"^(.+?)\s*[(（]([^)）]+)[)）]\s*$", val)
         if m:
             node, planet = m.group(1).strip(), m.group(2).strip()
         else:
             node, planet = val.strip(), ""
+        planet = NODE_PLANET_FIX.get(planet, planet)
+        node = NODE_NAME_FIX.get(node, node)
+        if not planet and k.startswith("SolNode"):
+            # 英文表兜底（如 Miranda）
+            ev = (en.get(k) or {}).get("value") or ""
+            m2 = re.match(r"^(.+?)\s*[(（]([^)）]+)[)）]\s*$", ev)
+            if m2:
+                node = NODE_NAME_FIX.get(m2.group(1).strip(), m2.group(1).strip())
+                planet = NODE_PLANET_FIX.get(m2.group(2).strip(), m2.group(2).strip())
+        if not planet and node in ("熔城", "佩里塔", "陶"):
+            planet, node = node, ""
+        if not planet and node:
+            # 只有节点名的情况：尝试用英文表补星球
+            pass
         out[k] = [planet, node]
+    # 旧节点表缺失的新节点（Tau 星系 / Miranda）
+    out.update(TAU_NODES)
+    if "SolNode90" in out and not out["SolNode90"][0]:
+        out["SolNode90"] = ["天王星", "Miranda"]
     if not out:
         return False
     with open(os.path.join(out_dir(), "data_nodes.json"), "w", encoding="utf-8") as f:
@@ -617,6 +827,12 @@ def update_all_data(progress=None, timeout_min=15):
         except Exception as e:
             res["遗物"] = False
             p(f"遗物更新失败：{str(e)[:50]}")
+    if time.time() - started < timeout_min * 60:
+        try:
+            res["出处"] = build_sources(p)
+        except Exception as e:
+            res["出处"] = False
+            p(f"出处更新失败：{str(e)[:50]}")
     if time.time() - started < timeout_min * 60:
         try:
             res["百科"] = build_wiki(p)
