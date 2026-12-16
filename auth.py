@@ -2,12 +2,13 @@
 """认证：JWT 令牌管理 + 标准请求头（遵循 warframe.market 官方规则）"""
 import os, json, time, base64, ctypes
 import cdp
+import config
 
 CONFIG_DIR = os.path.join(os.path.expandvars(r"%LOCALAPPDATA%"), "WF助手")
 TOKEN_FILE = os.path.join(CONFIG_DIR, "token.json")
 
 # 官方要求：User-Agent 要能识别项目（写清楚名字+仓库）
-APP_UA = "WF-Assistant/1.0 (+https://github.com/wyz770928792/wf-assistant)"
+APP_UA = f"WF-Assistant/{getattr(config, 'VERSION', '1.3')} (+https://github.com/wyz770928792/wf-assistant)"
 
 
 def decode_payload(tok):
