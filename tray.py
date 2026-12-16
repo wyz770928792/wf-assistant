@@ -23,6 +23,9 @@ class Tray:
         self.app = app
         self.icon = None
         self.ready = False
+        self._alert = False
+        self._base_img = None
+        self._alert_img = None
 
     # ---- 图标 ----
     def _load_image(self):
@@ -36,6 +39,8 @@ class Tray:
                 im.thumbnail((64, 64))
                 canvas = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
                 canvas.paste(im, ((64 - im.width) // 2, (64 - im.height) // 2), im)
+                self._base_img = canvas
+                self._alert_img = self._make_alert(canvas)
                 return canvas
             except Exception:
                 continue
@@ -45,6 +50,17 @@ class Tray:
         except Exception:
             pass
         return im
+
+    @staticmethod
+    def _make_alert(base):
+        """在图标右上角画红点（有未读/成交/目标价提醒时）"""
+        try:
+            im = base.copy()
+            d = ImageDraw.Draw(im)
+            d.ellipse((44, 2, 62, 20), fill=(239, 68, 68, 255), outline=(255, 255, 255, 255))
+            return im
+        except Exception:
+            return base
 
     # ---- 启动 / 停止 ----
     def start(self):
@@ -56,6 +72,8 @@ class Tray:
             menu = pystray.Menu(
                 pystray.MenuItem("显示主界面", lambda icon, item: app.root.after(0, app._tray_show),
                                  default=True),
+                pystray.MenuItem("监控页（目标价 / 成交）",
+                                 lambda icon, item: app.root.after(0, app._tray_show_watch)),
                 pystray.MenuItem("在线状态", pystray.Menu(
                     pystray.MenuItem("游戏中", lambda icon, item: app.root.after(0, lambda: app._tray_set_status("游戏中")),
                                      checked=lambda item: app.status_var.get() == "游戏中"),
@@ -69,7 +87,8 @@ class Tray:
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem("退出", lambda icon, item: app.root.after(0, app._tray_quit)),
             )
-            self.icon = pystray.Icon("WFAssistant", self._load_image(), "WF-Assistant", menu)
+            img = self._load_image()
+            self.icon = pystray.Icon("WFAssistant", img, "WF-Assistant", menu)
             try:
                 self.icon.run_detached()
             except Exception:
@@ -99,6 +118,17 @@ class Tray:
             if self.icon is not None:
                 self.icon.title = (text or "WF-Assistant")[:127]
                 self.icon.update_menu()
+        except Exception:
+            pass
+
+    def set_alert(self, on):
+        """切换「有提醒」红点图标"""
+        try:
+            self._alert = bool(on)
+            if self.icon is not None and self.ready:
+                img = self._alert_img if (on and self._alert_img is not None) else self._base_img
+                if img is not None:
+                    self.icon.icon = img
         except Exception:
             pass
 
