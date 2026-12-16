@@ -327,6 +327,49 @@ def resolve_candidates(text, limit=8):
         return []
 
 
+_SET_INDEX = None
+
+
+def _set_index():
+    """套装 → 部件 索引（懒加载）：(按前缀长度降序的套装 slug 列表, {套装: [部件...]})"""
+    global _SET_INDEX
+    if _SET_INDEX is None:
+        items = load_items()
+        slugs = set()
+        for k, v in items.items():
+            if v[0]:
+                slugs.add(v[0])
+        sets = sorted([s for s in slugs if s.endswith("_set")], key=len, reverse=True)
+        parts = {}
+        for s in sets:
+            pre = s[:-4]
+            pl = sorted(x for x in slugs
+                        if x.startswith(pre) and x != s and not x.endswith("_set"))
+            if pl:
+                parts[s] = pl
+        _SET_INDEX = (sets, parts)
+    return _SET_INDEX
+
+
+def set_parts(set_slug):
+    """套装 slug → 部件 slug 列表（没有部件数据返回 []）"""
+    if not set_slug or not set_slug.endswith("_set"):
+        return []
+    _, parts = _set_index()
+    return list(parts.get(set_slug) or [])
+
+
+def set_of_part(part_slug):
+    """部件 slug → 所属套装 slug（找不到返回 None；最长前缀优先）"""
+    if not part_slug or part_slug.endswith("_set"):
+        return None
+    sets, _ = _set_index()
+    for s in sets:
+        if part_slug.startswith(s[:-4]) and part_slug != s:
+            return s
+    return None
+
+
 def item_meta(slug):
     """按 slug 返回 (中文名, 英文名, itemId, maxRank)；找不到返回 None"""
     items = load_items()
