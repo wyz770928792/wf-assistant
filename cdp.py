@@ -2,7 +2,23 @@
 """浏览器 CDP 工具：只在需要登录/抽令牌时用一次"""
 import subprocess, os, time, json, urllib.request, websocket
 
-CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+def _find_browser():
+    """找 Chrome / Edge（Chrome 不一定装在默认路径；没有就试 Edge）"""
+    env = os.environ
+    cands = [
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        os.path.join(env.get("LOCALAPPDATA", ""), r"Google\Chrome\Application\chrome.exe"),
+        os.path.join(env.get("PROGRAMFILES", r"C:\Program Files"), r"Microsoft\Edge\Application\msedge.exe"),
+        os.path.join(env.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"), r"Microsoft\Edge\Application\msedge.exe"),
+    ]
+    for x in cands:
+        if x and os.path.exists(x):
+            return x
+    return cands[0]
+
+
+CHROME = _find_browser()
 # 工具自己的浏览器配置（首次登录用）；兼容旧工具的配置目录
 PROFILE_NEW = os.path.join(os.path.expandvars(r"%LOCALAPPDATA%"), "WF助手", "browser-profile")
 PROFILE_LEGACY = os.path.expandvars(r"%LOCALAPPDATA%\WFMarketTool\browser-profile")
