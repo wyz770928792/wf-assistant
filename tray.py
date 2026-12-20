@@ -72,7 +72,7 @@ class Tray:
             menu = pystray.Menu(
                 pystray.MenuItem("显示主界面", lambda icon, item: app.root.after(0, app._tray_show),
                                  default=True),
-                pystray.MenuItem("监控页（目标价 / 成交）",
+                pystray.MenuItem("跟价·监控页（目标价 / 成交）",
                                  lambda icon, item: app.root.after(0, app._tray_show_watch)),
                 pystray.MenuItem("在线状态", pystray.Menu(
                     pystray.MenuItem("游戏中", lambda icon, item: app.root.after(0, lambda: app._tray_set_status("游戏中")),
