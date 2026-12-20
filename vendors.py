@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""商人售卖列表：虚空商人（Baro）/ Darvo 每日特惠 / 瓦兹娅（Prime Vault）"""
+"""商人售卖列表：虚空商人（Baro）/ Darvo 每日特惠 / 瓦奇娅（Prime Vault）"""
 import json
 import os
 import re
@@ -387,7 +387,7 @@ def fetch(with_price=True):
         }
         break
 
-    # 瓦兹娅（Prime Vault）
+    # 瓦奇娅（Prime Vault）
     for vt in (d.get("PrimeVaultTraders") or []):
         act = _ts(vt.get("Activation"))
         exp = _ts(vt.get("Expiry"))
