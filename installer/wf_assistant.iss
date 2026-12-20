@@ -1,6 +1,6 @@
 ; WF-Assistant 安装包（Inno Setup 6）
 #define MyAppName "WF-Assistant"
-#define MyAppVersion "1.3.6"
+#define MyAppVersion "1.3.7"
 #define MyAppPublisher "wyz770928792"
 #define MyAppURL "https://github.com/wyz770928792/wf-assistant"
 #define MyAppExeName "WF-Assistant.exe"
@@ -27,6 +27,12 @@ PrivilegesRequired=lowest
 SetupIconFile=..\app_icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 DisableProgramGroupPage=yes
+; 主流安装向导：欢迎页 → 许可协议 → 选择安装位置（可浏览/改路径）→ 附加任务 → 准备安装 → 安装 → 完成
+DisableWelcomePage=no
+DisableDirPage=no
+DisableReadyPage=no
+AllowNoIcons=yes
+LicenseFile=..\LICENSE
 
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
