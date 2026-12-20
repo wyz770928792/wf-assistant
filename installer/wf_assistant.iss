@@ -1,6 +1,6 @@
 ; WF-Assistant 安装包（Inno Setup 6）
 #define MyAppName "WF-Assistant"
-#define MyAppVersion "1.3.7"
+#define MyAppVersion "1.3.8"
 #define MyAppPublisher "wyz770928792"
 #define MyAppURL "https://github.com/wyz770928792/wf-assistant"
 #define MyAppExeName "WF-Assistant.exe"
