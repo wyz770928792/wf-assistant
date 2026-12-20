@@ -267,6 +267,169 @@ def remaining_days():
         return 0
 
 
+# ==================== 账号密码登录（官方 v1 auth/signin） ====================
+import uuid as _uuid
+ACCOUNT_FILE = os.path.join(CONFIG_DIR, "account.json")
+API_HOST = "https://api.warframe.market"
+
+
+def _dpapi_encrypt(data):
+    """Windows DPAPI 加密（只有当前 Windows 用户能解密）"""
+    from ctypes import wintypes
+
+    class DATA_BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD),
+                    ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    buf = ctypes.create_string_buffer(data)
+    blob_in = DATA_BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    blob_out = DATA_BLOB()
+    if not ctypes.windll.crypt32.CryptProtectData(
+            ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out)):
+        raise OSError("DPAPI 加密失败")
+    out = ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+    return out
+
+
+def _read_account_file():
+    try:
+        with open(ACCOUNT_FILE, encoding="utf-8") as f:
+            return json.load(f) or {}
+    except Exception:
+        return {}
+
+
+def _write_account_file(d):
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        with open(ACCOUNT_FILE, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
+def get_device_id():
+    """设备 ID：持久化并复用（官方建议 device_id 唯一且跨会话复用）"""
+    d = _read_account_file()
+    dev = str(d.get("device_id") or "").strip()
+    if not dev:
+        dev = str(_uuid.uuid4())
+        d["device_id"] = dev
+        _write_account_file(d)
+    return dev
+
+
+def save_account(account, password, remember=True):
+    """保存账号；remember=True 时用 DPAPI 加密保存密码（仅当前用户可解）"""
+    d = _read_account_file()
+    d["account"] = (account or "").strip()
+    d["remember"] = bool(remember)
+    d["device_id"] = d.get("device_id") or str(_uuid.uuid4())
+    if remember and password:
+        try:
+            d["pw"] = base64.b64encode(_dpapi_encrypt(str(password).encode("utf-8"))).decode("ascii")
+        except Exception:
+            d.pop("pw", None)
+    else:
+        d.pop("pw", None)
+    _write_account_file(d)
+
+
+def load_account():
+    """返回 {'account', 'password', 'remember', 'device_id'}；没保存过返回空字段"""
+    d = _read_account_file()
+    out = {"account": (d.get("account") or "").strip(), "password": "",
+           "remember": bool(d.get("remember")), "device_id": d.get("device_id") or ""}
+    if d.get("remember") and d.get("pw"):
+        try:
+            out["password"] = _dpapi_decrypt(base64.b64decode(d["pw"])).decode("utf-8", "ignore")
+        except Exception:
+            out["password"] = ""
+    return out
+
+
+def clear_account(keep_name=False):
+    """退出登录：清掉保存的密码（keep_name=True 时保留账号名）"""
+    d = _read_account_file()
+    d.pop("pw", None)
+    d["remember"] = False
+    if not keep_name:
+        d.pop("account", None)
+    _write_account_file(d)
+
+
+def clear_jwt():
+    try:
+        if os.path.exists(TOKEN_FILE):
+            os.remove(TOKEN_FILE)
+    except Exception:
+        pass
+
+
+def signin_account(account, password, remember=True, timeout=25):
+    """账号密码登录（官方 v1 auth/signin）→ 保存 JWT。返回 (jwt or None, 消息)"""
+    import requests
+    account = (account or "").strip()
+    if not account or not password:
+        return None, "请输入账号（邮箱或用户名）和密码"
+    dev = get_device_id()
+    headers = {"User-Agent": APP_UA, "Accept": "application/json",
+               "Platform": "pc", "Language": "zh-hans",
+               "Authorization": "JWT", "Content-Type": "application/json"}
+    body = {"auth_type": "header", "email": account, "password": password, "device_id": dev}
+    try:
+        r = requests.post(API_HOST + "/v1/auth/signin", headers=headers, json=body, timeout=timeout)
+    except Exception as e:
+        return None, f"网络错误（连不上 warframe.market）：{str(e)[:70]}"
+    tok = ""
+    if r.status_code == 200:
+        hv = r.headers.get("Authorization") or r.headers.get("authorization") or ""
+        if hv.lower().startswith("jwt "):
+            hv = hv[4:]
+        tok = hv.strip()
+        if not (tok.startswith("eyJ") and tok.count(".") >= 2):
+            tok = ""
+    if tok:
+        try:
+            save_jwt(tok)
+        except Exception:
+            pass
+        try:
+            save_account(account, password, remember)
+        except Exception:
+            pass
+        return tok, "登录成功"
+    # ---- 错误信息 ----
+    msg = ""
+    try:
+        ej = r.json() or {}
+        err = ej.get("error")
+        text = json.dumps(err, ensure_ascii=False) if err else ""
+    except Exception:
+        text = ""
+    low = text.lower()
+    if "email_not_exist" in low:
+        msg = "账号不存在：请检查邮箱 / 用户名"
+    elif "password" in low or "invalid" in low or "credential" in low:
+        msg = "账号或密码不对"
+    elif r.status_code == 401:
+        msg = "账号或密码不对（或账号被限制登录）"
+    elif r.status_code == 429:
+        msg = "试太多次被限制了，等几分钟再试"
+    if not msg:
+        msg = f"登录失败（HTTP {r.status_code}）{('：' + text[:60]) if text else ''}"
+    return None, msg
+
+
+def auto_signin():
+    """用本机记住的账号密码自动登录（令牌缺失 / 过期时）"""
+    acc = load_account()
+    if not acc.get("account") or not acc.get("password"):
+        return None, "没有保存的账号密码"
+    return signin_account(acc["account"], acc["password"], remember=True)
+
+
 if __name__ == "__main__":
     print("有令牌:", has_token(), "| 剩余天数:", round(remaining_days(), 1))
     ok, msg = login_from_browser()
