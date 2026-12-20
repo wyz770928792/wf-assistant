@@ -100,16 +100,16 @@ GPL 下 fork 是允许的，只要保留你的署名并开源。但如果他们*
 
 ## 五、每次发版 checklist（v1.3.5 起：更新日志 + 自动清理约定）
 
-**约定：以后每发一个新版都要带一份「更新日志」；用户更新后自动替换旧日志，Release 资产里也带 `更新日志.txt`。**
+**约定：以后每发一个新版都要带一份「更新日志」；用户更新后自动替换旧日志，Release 资产里也带 `CHANGELOG.txt`（GitHub 资产名用英文，软件内文件仍叫 `更新日志.txt`）。**
 
 1. 改版本号：`config.py` 的 `VERSION`、`installer/wf_assistant.iss` 的 `MyAppVersion`（例如 1.3.5 → 1.3.6）
 2. **重写根目录 `更新日志.txt`**（只放当前版本、简洁、玩家向）——它会：
    - 被 PyInstaller 打进 exe（`WF-Assistant.spec` 的 datas 里有 `('更新日志.txt', '.')`）；
-   - 随 Release 作为资产上传（`更新日志.txt`）；
+   - 随 Release 作为资产上传（资产名 `CHANGELOG.txt`——GitHub API 不支持中文资产名，会变成 default.txt）；
    - 新版启动时自动替换 `%LOCALAPPDATA%\WF助手\更新日志.txt`，并删掉旧版按版本号命名的日志（只保留一份）；
-   - 发现新版本时，更新弹窗会显示它（`update.fetch_changelog` 先取 release 的 `更新日志.txt` 资产，失败用 release 说明）。
-3. 更新 `README.md` 的「更新日志」加新版本段；`docs/宣传公告.md` 同步；`.github/workflows/build.yml` 的 `body:` 换成新版本说明、`files:` 加 `更新日志.txt`、`--add-data "更新日志.txt;."`
+   - 发现新版本时，更新弹窗会显示它（`update.fetch_changelog` 先取 release 的 `CHANGELOG.txt` / `更新日志.txt` 资产，失败用 release 说明）。
+3. 更新 `README.md` 的「更新日志」加新版本段；`docs/宣传公告.md` 同步；`.github/workflows/build.yml` 的 `body:` 换成新版本说明、`files:` 加 `dist/CHANGELOG.txt`（并 `Copy-Item 更新日志.txt dist\CHANGELOG.txt`）、`--add-data "更新日志.txt;."`
 4. 构建：`pyinstaller WF-Assistant.spec --noconfirm --clean` → `ISCC installer\wf_assistant.iss` → 生成 `dist\SHA256SUMS.txt`（两个 exe 的 SHA256）
-5. 发布 release：资产 = `WF-Assistant-Setup-<ver>.exe`、`WF-Assistant.exe`、`SHA256SUMS.txt`、`更新日志.txt`
+5. 发布 release：资产 = `WF-Assistant-Setup-<ver>.exe`、`WF-Assistant.exe`、`SHA256SUMS.txt`、`CHANGELOG.txt`
 6. 校验：latest = 新版本；资产 digest 与本地 SHA256 一致；旧版客户端能看到更新弹窗（含更新内容）
 7. 清理：发完删源码目录；用户数据目录（`%LOCALAPPDATA%\WF助手`）的旧文件由软件启动时自动清（⚙ 设置 →「清理空间」可手动清）；登录用 `browser-profile` 保留（下次发版免登录）
