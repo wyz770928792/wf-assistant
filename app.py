@@ -311,6 +311,7 @@ class App:
         root.configure(bg="#f5f6f8")
         api.set_lang(self.settings.get("language", "zh"))
         config.log.info("应用启动")
+        self._sync_changelog()
 
         # 窗口图标
         try:
@@ -429,9 +430,8 @@ class App:
             ("查价·百科", self.build_price_tab, 1),
             ("上架", self.build_list_shot_tab, 1),
             ("对照表", self.build_check_tab, 1),
-            ("自动跟价", self.build_auto_tab, 1),
+            ("自动跟价·监控", self.build_auto_watch_tab, 1),
             ("我的订单", self.build_orders_tab, 1),
-            ("监控", self.build_watch_tab, 1),
             ("紫卡", self.build_riven_tab, 2),
             ("玄骸搜索", self.build_lich_tab, 2),
             ("世界状态", self.build_world_tab, 2),
@@ -527,7 +527,7 @@ class App:
             self.do_vendor_refresh()
         elif name == "我的订单":
             self.do_refresh_orders()
-        elif name == "监控":
+        elif name == "自动跟价·监控":
             self._refresh_watch_tab()
         elif name == "查价·百科":
             if self.price_entry.get().strip():
@@ -579,9 +579,9 @@ class App:
                 self.do_refresh_orders()
         except Exception:
             pass
-        # 切到「监控」刷新列表
+        # 切到「自动跟价·监控」刷新监控列表
         try:
-            if self.nav_buttons[idx].cget("text") == "监控" and hasattr(self, "watch_inner"):
+            if self.nav_buttons[idx].cget("text") == "自动跟价·监控" and hasattr(self, "watch_inner"):
                 self._refresh_watch_tab()
         except Exception:
             pass
@@ -664,6 +664,10 @@ class App:
             if not info:
                 return
             v = info["version"]
+            try:
+                info["_changelog"] = update.fetch_changelog(info, timeout=8)
+            except Exception:
+                info["_changelog"] = ""
             self._update_info = info
             config.log.info(f"发现新版本 {v}（当前 {config.VERSION}）")
             self.root.after(0, lambda: self._on_update_found(info))
@@ -705,12 +709,28 @@ class App:
         v = info.get("version")
         cur = config.VERSION
         self._pending_update = None
+        # 本次更新内容（release 的 更新日志.txt 资产，失败用 release 说明）→ 弹窗里展示摘要
+        _chg_block = ""
+        try:
+            chg = (info.get("_changelog") or "").strip()
+            if chg:
+                clean = []
+                for ln in chg.splitlines():
+                    s2 = re.sub(r"^[#>\-\*\s•·]+", "", ln).strip().replace("**", "").replace("`", "")
+                    if s2:
+                        clean.append(s2)
+                    if sum(len(x) + 1 for x in clean) > 560:
+                        break
+                if clean:
+                    _chg_block = "\n\n—— 本次更新内容 ——\n" + "\n".join(clean)[:640]
+        except Exception:
+            _chg_block = ""
         if not getattr(sys, "frozen", False):
             # 源码运行模式：不能自己替换源码，改为打开下载页
             try:
                 ok = messagebox.askyesno(
                     "发现新版本",
-                    f"新版本 v{v} 已发布（当前 v{cur}）。\n\n当前是源码运行模式，无法自动替换；是否打开 GitHub 下载页？",
+                    f"新版本 v{v} 已发布（当前 v{cur}）。\n\n当前是源码运行模式，无法自动替换；是否打开 GitHub 下载页？" + _chg_block,
                     parent=self.root)
             except Exception:
                 ok = False
@@ -723,7 +743,7 @@ class App:
                 f"新版本 v{v} 已发布（当前 v{cur}）\n\n是否现在自动更新？\n\n"
                 f"· 「是」：后台下载并自动重启（自动选源：GitHub / 本机代理 / 国内镜像；设置/登录/订单都不受影响）\n"
                 f"· 「否」：跳过这个版本（以后可在 设置 → 检查更新 手动更新）\n"
-                f"· 「取消」：下次启动再提醒",
+                f"· 「取消」：下次启动再提醒" + _chg_block,
                 parent=self.root)
         except Exception:
             r = None
@@ -906,6 +926,11 @@ class App:
             try:
                 import update
                 info = update.fetch_update_info()
+                if info:
+                    try:
+                        info["_changelog"] = update.fetch_changelog(info, timeout=8)
+                    except Exception:
+                        info["_changelog"] = ""
             except Exception:
                 info = None
 
@@ -1175,7 +1200,7 @@ class App:
         lines = [
             ("快捷键", ""),
             ("Ctrl+F", "聚焦当前页面的搜索框"),
-            ("F5", "刷新当前页面（赏金/世界状态/商人/订单/查价·百科）"),
+            ("F5", "刷新当前页面（赏金/世界状态/商人/订单/查价·百科/自动跟价·监控）"),
             ("Ctrl + = / - / 0", "界面放大 / 缩小 / 恢复 100%（80%~150%；保存后自动重启生效，也可在 ⚙ 设置里选）"),
             ("Enter", "确认搜索 / 选中联想候选"),
             ("↑ ↓", "在联想候选中上下选择"),
@@ -1199,19 +1224,21 @@ class App:
             ("提醒", "订单被买走、WM 有未读私聊/通知 → 托盘气泡 + 提示音（设置里可关）"),
             ("设置", "右上角 ⚙：托盘常驻 / 开机自启 / 提醒开关 / 提示音"),
             ("查价历史", "同一物品查过 2 次以上 → 底部显示「近 7 天最低/均价」，判断是不是好价"),
-            ("监控", "查价后点「☆ 加监控」（目标价提醒，达标托盘气泡+提示音）；监控页还能看自动记录的成交/下架"),
+            ("跟价·监控（合并页）", "「自动跟价」和「监控」合为一页（11→10 个页面）：上面是自动跟价（改价间隔 / 求购也跟 / 开启·停止 / 状态）；下面是目标价提醒（在「查价·百科」点「☆ 加监控」，达标 → 托盘气泡+提示音）和自动记录的成交/下架（可导出 CSV）；F5 刷新监控；托盘菜单「跟价·监控页」直达"),
             ("套装比价", "查 Prime/武器整套 → 点「拆卖比价」看各部件最低价合计 vs 整套；查部件 → 点「看所属套装比价」"),
             ("批量操作", "我的订单：行首勾选 → 全选 / 删除所选 / 标记所选已完成（批量删单有确认）；可导出 CSV 记账"),
-            ("求购跟价", "自动跟价页可勾选「求购单也自动跟价」（跟到最高收价 +1）；跟价间隔最小 2 分钟 + 随机抖动"),
-            ("托盘红点", "有成交/未读/目标价提醒时托盘图标右上角亮红点；打开窗口或点托盘「监控页」清除"),
+            ("求购跟价", "「自动跟价·监控」页可勾选「求购单也自动跟价」（跟到最高收价 +1）；跟价间隔最小 2 分钟 + 随机抖动"),
+            ("托盘红点", "有成交/未读/目标价提醒时托盘图标右上角亮红点；打开窗口或点托盘「跟价·监控页」清除"),
             ("自动更新", "启动时自动检查新版：发现 → 弹窗 →「是」自动下载+校验+重启；自动选源：系统网络(GitHub) → 探测到本机代理端口(v2rayN/Clash 等)会自动走 → 国内镜像（gh-proxy.com 等）；SHA256 按 GitHub 官方值校验；设置里可关"),
             ("滚轮", "所有列表/详情区都支持鼠标滚轮（指针放在内容上直接滚）；也可以拖右侧滚动条"),
             ("小屏适配", "小屏/高分屏自动放大或紧凑窗口；顶栏右侧按钮始终优先显示，窗口太窄时不会再被挤掉"),
             ("界面缩放", "Ctrl + = 放大 / Ctrl + - 缩小 / Ctrl + 0 恢复 100%，或 ⚙ 设置里选 80%/90%/100%/110%/125%/150%；重启生效；窗口也可自由拖大 / 最大化，内容自动换行滚动"),
+            ("更新日志", "每次更新后，软件会把旧更新日志替换成当前版本的（%LOCALAPPDATA%\\WF助手\\更新日志.txt）；⚙ 设置 →「更新日志」一键打开；发现新版本时弹窗会显示本次更新内容；旧版按版本命名的日志自动清掉，只留这一份"),
+            ("清理空间", "启动时自动清理不需要的文件（只清本程序自己的）：%TEMP%\\_MEI* 残留、旧更新文件、登录用 Chrome 配置里的缓存（Cache / Code Cache / Service Worker / 优化模型等，Chrome 没运行时才清；登录态保留）、旧更新日志；日志超过 1MB 自动轮转（最多 4 份）。⚙ 设置 →「清理空间」可手动立即清理并提示释放多少 MB"),
             ("彻底退出", "点 × 只是最小化到托盘（图标在右下角 ^ 里，可拖到任务栏固定）；彻底退出：右键托盘图标→退出，或 ⚙ 设置→退出软件。任务管理器里 2 个 WF-Assistant 进程是单文件打包的正常结构（父+子），退出后一起消失；异常强杀留下的 _MEI 临时目录会在下次启动自动清理"),
             ("紫卡（搜索+分析）", "输入武器名 + 选词条（或点「⭐ 推荐词条」）→ 点「🔍 查价 / 分析」：一个滚动区里，上方是词条评分 / 市场评级 / 参考价（同武器在售行情），下方是拍卖列表（一口价 / 卖家 / 词条 / 联系卖家）；截屏/剪贴板/选图片识别词条后也会自动查价+分析"),
             ("紫卡·删词条", "每行词条下拉第一项「（不选）」= 不启用该行；想减词条：改回「（不选）」或点该行「清空」；顶部「清空词条」一次清 4 行；选「-」= 负面词条（会同时用于筛选/分析）"),
-            ("紫卡·推荐词条", "不知道买什么词条：填武器名 → 点「⭐ 推荐词条」，按武器类型自动填好 3 个热门正面词条（步枪/霰弹/手枪/空战：暴击率+暴击伤害+多重射击；近战：暴击率+暴击伤害+伤害；负面不限）→ 自动查价+分析；没有完全匹配会自动退而求其次：少一个词条 → 再少 → 任意词条（该武器最低价），并写明放宽了什么"),
+            ("紫卡·推荐词条", "不知道买什么词条：填武器名 → 点「⭐ 推荐词条」，按武器类型自动填好 3 个热门正面词条（步枪/霰弹/手枪/空战：暴击率+暴击伤害+多重射击；近战：暴击率+暴击伤害+伤害；负面不限）→ 自动查价+分析；没有完全匹配会自动退而求其次：少一个词条 → 再少 → 任意词条（该武器最低价），并写明放宽了什么；**词条可直接手动输入**（中文名 / 简称 暴伤·多重·攻速·触发 / 英文 slug，支持模糊），不用在 50 个下拉里翻；认不出的会提示「词条没认出来」"),
             ("紫卡·裸卡查价", "只想买一张随便词条的卡（自己洗）：填武器名、**不选任何词条** → 点「🔍 查价 / 分析」→ 裸卡查价：该武器全部紫卡在售，按一口价从低到高（第 1 条就是最低价），列出在售数 / 最低一口价 / 在线最低 / 中位价；选词条后没有完全匹配也会自动放宽：去负面 → 少最后一个正词条 → … → 任意词条"),
             ("紫卡·求购话术", "「📢 求购话术」一键复制「【收】XX 紫卡 1 张，词条不限（我自己洗），出的带价私聊」→ 发游戏交易频道/群；warframe.market 紫卡只有卖家挂单（合约），官方没有紫卡求购单，所以求购只能在游戏内喊（汇总区会给 8 折参考价）"),
             ("联系卖家", "复制的是官网标准密语格式（/w 玩家名 Hi! I want to buy: …）+ 应用名，直接粘到游戏聊天；符合官方条款"),
@@ -1351,12 +1378,109 @@ class App:
         if ok:
             self._quit_app()
 
-    def _cleanup_residue(self):
-        """清理上次异常退出 / 强杀 留下的残留（只清我们自己的，绝不误删别人的）：
-        1) %TEMP%\\_MEI*：空目录，或带本程序标记（_wf_mei_owner.txt / data_rotation.json / rapidocr_onnxruntime）的旧解包目录
-           —— 先「改名」探测是否正被占用（占用就跳过），避免误伤正在运行的实例；当前实例自己的目录直接跳过
-        2) %LOCALAPPDATA%\\WF助手\\update\\ 里旧的 .new / .bat 更新文件
+    # ---------------- 更新日志 / 清理空间 ----------------
+    def _changelog_path(self):
+        return os.path.join(config.CONFIG_DIR, "更新日志.txt")
+
+    def _sync_changelog(self):
+        """启动 / 更新后：把当前版本自带的更新日志写到数据目录（替换旧版更新日志）；
+        旧式「更新日志-版本号.txt」等一并清掉，只保留这一份。"""
+        try:
+            src = resource_path("更新日志.txt")
+            if not os.path.exists(src):
+                src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "更新日志.txt")
+            txt = ""
+            try:
+                with open(src, encoding="utf-8") as f:
+                    txt = f.read()
+            except Exception:
+                txt = ""
+            dst = self._changelog_path()
+            old = ""
+            try:
+                with open(dst, encoding="utf-8") as f:
+                    old = f.read()
+            except Exception:
+                old = ""
+            if txt and txt.strip() != old.strip():
+                with open(dst, "w", encoding="utf-8") as f:
+                    f.write(txt)
+                config.log.info(f"更新日志已替换为 v{config.VERSION}（{len(txt)} 字）→ {dst}")
+            try:
+                for fn in os.listdir(config.CONFIG_DIR):
+                    if fn == "更新日志.txt":
+                        continue
+                    if re.match(r"^更新日志[-_ ].*\.txt$", fn) or re.match(r"^changelog[-_ ].*\.txt$", fn, re.I):
+                        try:
+                            os.remove(os.path.join(config.CONFIG_DIR, fn))
+                            config.log.info(f"清理旧更新日志：{fn}")
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def _open_changelog(self):
+        """打开当前版本的更新日志（%LOCALAPPDATA%\\WF助手\\更新日志.txt）"""
+        try:
+            p = self._changelog_path()
+            if not os.path.exists(p):
+                self._sync_changelog()
+            if os.path.exists(p):
+                self._open_path(p)
+            else:
+                messagebox.showinfo("更新日志", "没有找到更新日志文件（可在 GitHub Releases 查看）。", parent=self.root)
+        except Exception as e:
+            messagebox.showwarning("更新日志", f"打开失败：{str(e)[:60]}", parent=self.root)
+
+    def _cleanup_now(self):
+        """设置里「清理空间」：立即清理一次（只清本程序自己的无用文件）并提示释放了多少 MB"""
+        self.status.set("正在清理无用文件…")
+
+        def work():
+            try:
+                self._cleanup_residue(manual=True)
+            except Exception as e:
+                self.root.after(0, lambda: messagebox.showwarning("清理空间", f"清理失败：{str(e)[:60]}", parent=self.root))
+        threading.Thread(target=work, daemon=True).start()
+
+    @staticmethod
+    def _dir_size(pth):
+        try:
+            if os.path.isfile(pth):
+                return os.path.getsize(pth)
+            total = 0
+            for dp, dn, fn in os.walk(pth):
+                for f in fn:
+                    try:
+                        total += os.path.getsize(os.path.join(dp, f))
+                    except Exception:
+                        pass
+            return total
+        except Exception:
+            return 0
+
+    @staticmethod
+    def _chrome_running():
+        """本机是否有 Chrome 在跑（有就不清浏览器缓存，避免影响正在使用的浏览器）"""
+        try:
+            import subprocess
+            out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq chrome.exe", "/NH"],
+                                 capture_output=True, text=True, timeout=10,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            return "chrome.exe" in (out.stdout or "").lower()
+        except Exception:
+            return True
+
+    def _cleanup_residue(self, manual=False):
+        """清理不需要的文件，避免软件越用越大（只清本程序自己的，绝不误删别的程序）→ 返回释放字节数:
+        1) %TEMP%\\_MEI*：旧解包目录（带本程序标记 / 空目录；改名探测是否被占用）
+        2) %LOCALAPPDATA%\\WF助手\\update\\ 旧 .new / .bat；%TEMP%\\wf_relaunch.bat 旧文件
+        3) 登录用 Chrome 配置的缓存（Cache / Code Cache / Service Worker / 优化模型…）—— Chrome 未运行时才清；登录态保留
+        4) 旧式「更新日志-版本.txt」
         """
+        freed = 0
         try:
             import shutil
             own = ""
@@ -1398,14 +1522,15 @@ class App:
                                 break
                         if not empty and not ours:
                             continue                                    # 别的程序（非本软件）的 _MEI，不动
-                        # 改名探测：正被占用（有进程在跑）→ 改名失败 → 跳过，绝不误删
                         gone = pth + ".wfdel"
                         try:
                             os.rename(pth, gone)
                         except Exception:
                             continue
+                        sz = self._dir_size(gone)
                         shutil.rmtree(gone, ignore_errors=True)
-                        config.log.info(f"清理残留临时目录：{name}")
+                        freed += sz
+                        config.log.info(f"清理残留临时目录：{name}（{sz / 1048576:.0f} MB）")
                     except Exception:
                         continue
             upd = os.path.join(config.CONFIG_DIR, "update")
@@ -1414,16 +1539,94 @@ class App:
                 for fn in os.listdir(upd):
                     pth = os.path.join(upd, fn)
                     try:
-                        if os.path.isfile(pth) and fn.lower().endswith((".new", ".bat")) \
-                                and now - os.path.getmtime(pth) > 600:
+                        if os.path.isfile(pth) and now - os.path.getmtime(pth) > 600:
+                            sz = os.path.getsize(pth)
                             os.remove(pth)
+                            freed += sz
                             config.log.info(f"清理残留更新文件：{fn}")
                     except Exception:
                         continue
+            try:
+                rb = os.path.join(tmp, "wf_relaunch.bat")
+                if os.path.isfile(rb) and time.time() - os.path.getmtime(rb) > 600:
+                    freed += os.path.getsize(rb)
+                    os.remove(rb)
+            except Exception:
+                pass
+            # ---- 登录用 Chrome 配置的缓存（Chrome 未运行时才清；Cookie/登录态不动）----
+            bp = os.path.join(config.CONFIG_DIR, "browser-profile")
+            if os.path.isdir(bp) and not self._chrome_running():
+                freed_before = freed
+                root_cache = ["optimization_guide_model_store", "Safe Browsing", "BrowserMetrics",
+                              "GPUPersistentCache", "component_crx_cache", "extensions_crx_cache",
+                              "ActorSafetyLists", "OptimizationHints", "ShaderCache", "GrShaderCache",
+                              "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache", "Subresource Filter",
+                              "segmentation_platform", "OptimizationGuideModelsManifest",
+                              "OnDeviceHeadSuggestModel", "OptGuidePredictionModels", "SafetyTips",
+                              "TrustTokenKeyCommitments", "CertificateRevocation", "Crowd Deny",
+                              "FileTypePolicies", "PKIMetadata", "PlatformRuntime", "RecoveryImproved",
+                              "hyphen-data", "MEIPreload", "WasmTtsEngine", "WidevineCdm", "ZxcvbnData",
+                              "AmountExtractionHeuristicRegexes", "CaptchaProviders",
+                              "FirstPartySetsPreloaded", "ProbabilisticRevealTokenRegistry"]
+                def_cache = ["Cache", "Code Cache", "GPUCache", "DawnWebGPUCache", "DawnGraphiteCache",
+                             "DawnCache", "Service Worker"]
+                specs2 = [(os.path.join(bp, d), d) for d in root_cache] + \
+                         [(os.path.join(bp, "Default", d), "Default\\" + d) for d in def_cache] + \
+                         [(os.path.join(bp, "BrowserMetrics-spare.pma"), "BrowserMetrics-spare.pma"),
+                          (os.path.join(bp, "CrashpadMetrics-active.pma"), "CrashpadMetrics-active.pma")]
+                for pth, label in specs2:
+                    try:
+                        if not os.path.exists(pth):
+                            continue
+                        if os.path.isdir(pth):
+                            gone = pth + ".wfdel"
+                            if os.path.exists(gone):
+                                shutil.rmtree(gone, ignore_errors=True)
+                            os.rename(pth, gone)          # 正被占用会失败 → 跳过
+                            sz = self._dir_size(gone)
+                            shutil.rmtree(gone, ignore_errors=True)
+                        else:
+                            sz = os.path.getsize(pth)
+                            os.remove(pth)
+                        freed += sz
+                    except Exception:
+                        continue
+                if freed - freed_before > 0:
+                    config.log.info(f"清理浏览器缓存：释放 {(freed - freed_before) / 1048576:.1f} MB（登录态保留）")
+            # ---- 旧式版本化更新日志 ----
+            try:
+                for fn in os.listdir(config.CONFIG_DIR):
+                    if fn == "更新日志.txt":
+                        continue
+                    if re.match(r"^更新日志[-_ ].*\.txt$", fn) or re.match(r"^changelog[-_ ].*\.txt$", fn, re.I):
+                        try:
+                            sz = os.path.getsize(os.path.join(config.CONFIG_DIR, fn))
+                            os.remove(os.path.join(config.CONFIG_DIR, fn))
+                            freed += sz
+                            config.log.info(f"清理旧更新日志：{fn}")
+                        except Exception:
+                            pass
+            except Exception:
+                pass
         except Exception:
             pass
+        mb = freed / 1048576.0
+        self._last_cleanup_mb = mb
+        if freed > 0:
+            config.log.info(f"清理完成：本次释放 {mb:.1f} MB")
+        if manual:
+            msg = (f"已清理 {mb:.0f} MB 不需要的文件（只清本程序自己的，登录 / 订单 / 设置都不受影响）"
+                   if freed > 0 else "没有找到需要清理的文件（已经很干净了）")
+            try:
+                self.status.set(msg)
+            except Exception:
+                pass
+            try:
+                self.root.after(0, lambda: messagebox.showinfo("清理空间", msg + "\n\n以后启动时也会自动清理。", parent=self.root))
+            except Exception:
+                pass
+        return freed
 
-    # ---------- 托盘 ----------
     def _init_tray(self):
         try:
             self.tray = traymod.Tray(self)
@@ -1490,8 +1693,8 @@ class App:
             self.root.focus_force()
             try:
                 tabs = [b.cget("text") for b in self.nav_buttons]
-                if "监控" in tabs:
-                    self.switch_tab(tabs.index("监控"))
+                if "自动跟价·监控" in tabs:
+                    self.switch_tab(tabs.index("自动跟价·监控"))
             except Exception:
                 pass
             self._set_tray_alert(False)
@@ -1617,32 +1820,10 @@ class App:
             pass
 
     # ---------- 目标价提醒 / 成交记录 ----------
-    def build_watch_tab(self, parent):
-        f = ttk.Frame(parent)
-        bar = ttk.Frame(f); bar.pack(fill="x", padx=10, pady=(8, 2))
-        ttk.Button(bar, text="刷新", command=self._refresh_watch_tab).pack(side="left")
-        self.watch_state = tk.StringVar(value="")
-        ttk.Label(bar, textvariable=self.watch_state, foreground="#6b7280").pack(side="left", padx=8)
-        ttk.Button(bar, text="导出成交 CSV", command=self._export_trades_csv).pack(side="right", padx=2)
-        tk.Label(f, text="① 目标价提醒：在「查价·百科」查到物品后点「☆ 加监控」；每 2 分钟自动查价，达标 → 托盘气泡 + 提示音",
-                 bg="#f5f6f8", fg="#374151", font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=10)
-        frame = ttk.Frame(f); frame.pack(fill="both", expand=True, padx=10, pady=(2, 8))
-        canvas = tk.Canvas(frame, highlightthickness=0, bg="#f5f6f8")
-        sb = ttk.Scrollbar(frame, orient="vertical", command=canvas.yview)
-        self.watch_inner = ttk.Frame(canvas)
-        self.watch_inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        win = canvas.create_window((0, 0), window=self.watch_inner, anchor="nw")
-        canvas.bind("<Configure>", lambda e, w=win: canvas.itemconfigure(w, width=e.width))
-        canvas.configure(yscrollcommand=sb.set)
-        canvas.pack(side="left", fill="both", expand=True)
-        sb.pack(side="right", fill="y")
-        self.root.after(300, self._refresh_watch_tab)
-        return f
-
     def _refresh_watch_tab_if_visible(self):
         try:
             idx = getattr(self, "current_tab", -1)
-            if 0 <= idx < len(self.nav_buttons) and self.nav_buttons[idx].cget("text") == "监控":
+            if 0 <= idx < len(self.nav_buttons) and self.nav_buttons[idx].cget("text") == "自动跟价·监控":
                 self._refresh_watch_tab()
         except Exception:
             pass
@@ -1723,7 +1904,7 @@ class App:
                              font=("Microsoft YaHei UI", 9)).pack(side="left")
                 ttk.Button(inner, text="清空成交记录", command=self._clear_trades).pack(anchor="w", pady=(6, 4))
             try:
-                self.watch_state.set(f"监控 {len(wl)} 个 ｜ 记录 {len(trades)} 条")
+                self.watch_state.set(f"目标价监控 {len(wl)} 个 ｜ 成交记录 {len(trades)} 条")
             except Exception:
                 pass
         except Exception as e:
@@ -2188,7 +2369,7 @@ class App:
     def show_settings(self):
         win = tk.Toplevel(self.root)
         win.title("设置")
-        win.geometry("560x600")
+        win.geometry("580x680")
         win.configure(bg="#f5f6f8")
         win.transient(self.root)
         win.attributes("-topmost", True)
@@ -2268,11 +2449,15 @@ class App:
 
         ttk.Button(win, text="保存", command=save, style="Accent.TButton").pack(pady=(12, 6))
         brow = tk.Frame(win, bg="#f5f6f8")
-        brow.pack(pady=(0, 10))
+        brow.pack(pady=(0, 4))
         ttk.Button(brow, text="检查更新", command=self._manual_check_update).pack(side="left", padx=4)
-        ttk.Button(brow, text="打开数据文件夹", command=lambda: self._open_path(config.CONFIG_DIR)).pack(side="left", padx=4)
-        ttk.Button(brow, text="打开日志", command=lambda: self._open_path(os.path.join(config.CONFIG_DIR, "app.log"))).pack(side="left", padx=4)
+        ttk.Button(brow, text="更新日志", command=self._open_changelog).pack(side="left", padx=4)
+        ttk.Button(brow, text="清理空间", command=self._cleanup_now).pack(side="left", padx=4)
         ttk.Button(brow, text="退出软件", command=self._confirm_quit).pack(side="left", padx=(14, 4))
+        brow2 = tk.Frame(win, bg="#f5f6f8")
+        brow2.pack(pady=(0, 10))
+        ttk.Button(brow2, text="打开数据文件夹", command=lambda: self._open_path(config.CONFIG_DIR)).pack(side="left", padx=4)
+        ttk.Button(brow2, text="打开日志", command=lambda: self._open_path(os.path.join(config.CONFIG_DIR, "app.log"))).pack(side="left", padx=4)
 
     def _apply_autostart(self, enable):
         r"""开机自启：写/删 HKCU\Software\Microsoft\Windows\CurrentVersion\Run 的 WFAssistant 项"""
@@ -3062,10 +3247,13 @@ class App:
         self.list_price.insert(0, str(v))
         self.status.set(f"已填入建议价 {v}p")
 
-    def build_auto_tab(self, parent):
+    def build_auto_watch_tab(self, parent):
+        """「自动跟价·监控」合并页：上面自动跟价（间隔 / 求购也跟 / 开关 / 状态），下面目标价提醒 + 成交/下架记录"""
         f = ttk.Frame(parent)
-        ttk.Label(f, text="把所有「出售」订单，按「游戏中最低价 -1」自动改价（保持最好卖）；求购单默认不动（可勾选一起跟）。").pack(anchor="w", padx=10, pady=(10, 4))
-        row = ttk.Frame(f); row.pack(anchor="w", padx=10, pady=4)
+        # ===== ① 自动跟价 =====
+        tk.Label(f, text="⚙ 自动跟价：把所有「出售」订单，按「游戏中最低价 −1」自动改价（保持最好卖）；求购单默认不动（可勾选一起跟）。",
+                 bg="#f5f6f8", fg="#1f2937", font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", padx=10, pady=(8, 2))
+        row = ttk.Frame(f); row.pack(anchor="w", padx=10, pady=2)
         ttk.Label(row, text="改价间隔：").pack(side="left")
         _iv = int(self.settings.get("interval_minutes", 5) or 5)
         if _iv < 2:
@@ -3073,18 +3261,39 @@ class App:
         self.interval_var = tk.StringVar(value=f"{_iv} 分钟")
         ttk.Combobox(row, textvariable=self.interval_var, state="readonly", width=10,
                      values=["2 分钟", "5 分钟", "10 分钟", "15 分钟", "30 分钟", "60 分钟"]).pack(side="left")
-        row_b = ttk.Frame(f); row_b.pack(anchor="w", padx=10, pady=(8, 0))
         self.auto_buy_var = tk.BooleanVar(value=bool(self.settings.get("auto_follow_buy", False)))
-        ttk.Checkbutton(row_b, text="求购单也自动跟价（跟到「最高收价 +1」）", variable=self.auto_buy_var,
-                        command=self._save_auto_buy).pack(anchor="w")
-        tk.Label(f, text="合规提示：官方 API ≤3 次/秒、拍卖 ≤10 次/分钟；跟价间隔最小 2 分钟并带随机抖动，别设太频繁（频繁改价也有被举报风险）。",
-                 bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=10, pady=(6, 0))
-        self.interval_var.trace_add("write", lambda *a: self._save_interval())
+        ttk.Checkbutton(row, text="求购单也自动跟价（跟到「最高收价 +1」）", variable=self.auto_buy_var,
+                        command=self._save_auto_buy).pack(side="left", padx=(16, 0))
+        row_b = ttk.Frame(f); row_b.pack(anchor="w", padx=10, pady=(4, 0))
         self.auto_on = False
-        self.auto_btn = ttk.Button(f, text="开启自动跟价", command=self.toggle_auto, style="Accent.TButton")
-        self.auto_btn.pack(pady=8)
+        self.auto_btn = ttk.Button(row_b, text="开启自动跟价", command=self.toggle_auto, style="Accent.TButton")
+        self.auto_btn.pack(side="left")
         self.auto_state = tk.StringVar(value="未开启")
-        ttk.Label(f, textvariable=self.auto_state, foreground="#666").pack()
+        ttk.Label(row_b, textvariable=self.auto_state, foreground="#666").pack(side="left", padx=10)
+        tk.Label(f, text="合规提示：官方 API ≤3 次/秒、拍卖 ≤10 次/分钟；跟价间隔最小 2 分钟并带随机抖动，别设太频繁（频繁改价也有被举报风险）。",
+                 bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=10, pady=(4, 0))
+        self.interval_var.trace_add("write", lambda *a: self._save_interval())
+        # ===== ② 目标价提醒 + 成交 / 下架记录（同一滚动区）=====
+        ttk.Separator(f, orient="horizontal").pack(fill="x", padx=10, pady=(6, 4))
+        bar = ttk.Frame(f); bar.pack(fill="x", padx=10, pady=(0, 2))
+        ttk.Button(bar, text="刷新监控", command=self._refresh_watch_tab).pack(side="left")
+        self.watch_state = tk.StringVar(value="")
+        ttk.Label(bar, textvariable=self.watch_state, foreground="#6b7280").pack(side="left", padx=8)
+        ttk.Button(bar, text="导出成交 CSV", command=self._export_trades_csv).pack(side="right", padx=2)
+        tk.Label(f, text="② 目标价提醒：在「查价·百科」查到物品后点「☆ 加监控」；每 2 分钟自动查价，达标 → 托盘气泡 + 提示音；下面还有自动记录的成交 / 下架",
+                 bg="#f5f6f8", fg="#374151", font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=10)
+        frame = ttk.Frame(f); frame.pack(fill="both", expand=True, padx=10, pady=(2, 8))
+        canvas = tk.Canvas(frame, highlightthickness=0, bg="#f5f6f8")
+        sb = ttk.Scrollbar(frame, orient="vertical", command=canvas.yview)
+        self.watch_inner = ttk.Frame(canvas)
+        self.watch_inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        win = canvas.create_window((0, 0), window=self.watch_inner, anchor="nw")
+        canvas.bind("<Configure>", lambda e, w=win: canvas.itemconfigure(w, width=e.width))
+        canvas.configure(yscrollcommand=sb.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.watch_canvas = canvas
+        self.root.after(300, self._refresh_watch_tab)
         return f
 
     def _save_interval(self):
@@ -3177,8 +3386,9 @@ class App:
             row = ttk.Frame(box); row.pack(fill="x", pady=1)
             ttk.Label(row, text=f"词条{i+1}：", width=7, anchor="w").pack(side="left")
             # 第 0 项「（不选）」= 不启用这一行
-            cb = ttk.Combobox(row, state="readonly", width=20,
-                              values=["（不选）"] + [n for n, s in names], takefocus=0)
+            # 可编辑：直接打字（中文名 / 常见简称 / 英文 slug）也行，不必在 50 个下拉里翻；也照旧可下拉选
+            cb = ttk.Combobox(row, state="normal", width=24,
+                              values=["（不选）"] + [n for n, s in names], takefocus=1)
             cb.current(0)
             cb.pack(side="left")
             pos = tk.StringVar(value="+")
@@ -3196,7 +3406,7 @@ class App:
         ttk.Label(nrow, text="", width=7).pack(side="left")
         self.riven_no_neg = tk.BooleanVar(value=False)
         ttk.Checkbutton(nrow, text="只看无负面", variable=self.riven_no_neg).pack(side="left")
-        tk.Label(nrow, text="（词条里选了「-」就按那个负面筛选；没选负面默认不限负面；数值只用于分析展示，可留空）",
+        tk.Label(nrow, text="（词条可直接打字：中文名 / 简称 暴伤·多重·攻速·触发·变焦… / 英文；「-」= 负面；数值只用于分析、可留空）",
                  bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(side="left", padx=8)
         # 结果区：一个滚动区 —— 上=评分/参考价分析，下=拍卖列表
         outer = tk.Frame(f, bg="#ffffff", bd=1, relief="solid")
@@ -3282,20 +3492,98 @@ class App:
         except Exception:
             pass
 
+    def _ra_resolve_attr(self, txt):
+        """紫卡词条手动输入 → slug：支持中文名 / 英文 slug / 常见简称 / 模糊匹配；认不出返回 None（不乱猜）"""
+        try:
+            s = re.split(r"[（(]", str(txt or "").strip())[0].strip()
+            if not s or s in ("（不选）", "(不选)", "不选", "无", "-", "—", "/"):
+                return None
+            rows = getattr(self, "ra_rows", None) or []
+            names = (rows[0].get("names") or []) if rows else []
+            if not names:
+                return None
+
+            def norm(x):
+                return re.sub(r"[\s\-_/·，,。.]+", "", str(x or "")).lower()
+
+            key = norm(s)
+            # 1) 精确：中文名 / slug
+            for z, sl in names:
+                if s == z or s.lower() == str(sl or "").lower() or key == norm(z) or key == norm(sl):
+                    return sl
+            # 2) 常见简称 / 英文缩写
+            alias = {
+                "暴击伤害": "critical_damage", "暴伤": "critical_damage", "爆伤": "critical_damage",
+                "暴击率": "critical_chance", "暴率": "critical_chance", "爆率": "critical_chance",
+                "暴击": "critical_chance", "多重": "multishot", "多重射击": "multishot",
+                "基伤": "base_damage_/_melee_damage", "基础伤害": "base_damage_/_melee_damage",
+                "伤害": "base_damage_/_melee_damage", "攻速": "fire_rate_/_attack_speed",
+                "射速": "fire_rate_/_attack_speed", "攻击速度": "fire_rate_/_attack_speed",
+                "触发": "status_chance", "触发几率": "status_chance",
+                "触发时间": "status_duration", "变焦": "zoom", "后坐力": "recoil", "武器后坐力": "recoil",
+                "弹药": "ammo_maximum", "弹药最大值": "ammo_maximum",
+                "换弹": "reload_speed", "换弹速度": "reload_speed", "装填": "reload_speed", "装填速度": "reload_speed",
+                "弹匣": "magazine_capacity", "弹匣容量": "magazine_capacity",
+                "穿透": "punch_through", "范围": "range", "攻击范围": "range",
+                "切割": "slash_damage", "冲击": "impact_damage", "穿刺": "puncture_damage",
+                "毒素": "toxin_damage", "毒": "toxin_damage", "火": "heat_damage", "火焰": "heat_damage",
+                "冰": "cold_damage", "冰冻": "cold_damage", "电": "electric_damage", "电击": "electric_damage",
+                "腐蚀": "corrosive", "病毒": "viral", "磁力": "magnetic", "辐射": "radiation",
+                "爆炸": "blast", "毒气": "gas", "连击时间": "combo_duration", "连击持续时间": "combo_duration",
+                "连击持续": "combo_duration", "处决": "finisher_damage", "弱点": "weak_point_damage",
+                "投射物": "projectile_speed", "滑行暴击": "critical_chance_on_slide_attack",
+                "cc": "critical_chance", "cd": "critical_damage", "ms": "multishot",
+                "sc": "status_chance", "fr": "fire_rate_/_attack_speed", "pt": "punch_through",
+            }
+            sl = None
+            for k, v in alias.items():
+                if norm(k) == key:
+                    sl = v
+                    break
+            if sl and any(x[1] == sl for x in names):
+                return sl
+            # 3) 模糊：包含匹配（取名字最短的那个，如「暴击」→ 暴击率）
+            cands = []
+            for idx, (z, sl2) in enumerate(names):
+                zn = norm(z)
+                sn = norm(sl2)
+                if key and (key in zn or (len(zn) >= 2 and zn in key) or (len(key) >= 3 and key in sn)):
+                    cands.append((len(zn), idx, sl2))
+            if cands:
+                cands.sort()
+                return cands[0][2]
+            return None
+        except Exception:
+            return None
+
     def _riven_rows_stats(self):
-        """从 4 行词条收集：[(slug, positive, value)]"""
-        stats = []
-        for r in self.ra_rows:
-            idx = r["cb"].current()
-            if idx <= 0:                     # -1=没选；0=「（不选）」
+        """从 4 行词条收集：[(slug, positive, value)]。
+        词条可手动输入（中文名 / 简称 / 英文 slug / 模糊）；认不出的行抛 ValueError 提示，不瞎猜"""
+        stats, bad = [], []
+        for i, r in enumerate(self.ra_rows):
+            txt = str(r["cb"].get() or "").strip()
+            if not txt or txt in ("（不选）", "(不选)", "不选", "无", "-", "—"):
                 continue
-            zh, slug = r["names"][idx - 1]
+            slug = None
+            names = r.get("names") or []
+            for z, sl in names:
+                if txt == z:
+                    slug = sl
+                    break
+            if not slug:
+                slug = self._ra_resolve_attr(txt)
+            if not slug:
+                bad.append((i + 1, txt))
+                continue
             positive = r["pos"].get() == "+"
             try:
                 value = float(r["val"].get() or 0)
             except Exception:
                 value = 0
             stats.append((slug, positive, value))
+        if bad:
+            raise ValueError("词条没认出来：" + "；".join(f"第 {i} 行「{t}」" for i, t in bad)
+                             + "。请换个叫法（如 暴击率 / 暴伤 / 多重 / 攻速 / 触发 / 变焦），或从下拉里选。")
         return stats
 
     @staticmethod
@@ -3426,7 +3714,12 @@ class App:
         name = self.riven_entry.get().strip()
         if not name:
             messagebox.showwarning("提示", "请输入武器名"); return
-        stats = self._riven_rows_stats()
+        try:
+            stats = self._riven_rows_stats()
+        except ValueError as e:
+            self.riven_state.set(str(e))
+            messagebox.showwarning("词条没认出来", str(e), parent=self.root)
+            return
         naked = not stats
         pos, negs = [], []
         for slug, positive, _v in stats:
@@ -4658,9 +4951,10 @@ class App:
             pass
 
     def _ra_row_changed(self, r):
-        """把某行改回「（不选）」时，顺手清掉数值/正负，避免残留"""
+        """把某行改回「（不选）」/清空时，顺手清掉数值/正负，避免残留（手动输入的词条不清）"""
         try:
-            if r["cb"].current() <= 0:
+            txt = str(r["cb"].get() or "").strip()
+            if txt in ("", "（不选）", "(不选)", "不选"):
                 r["pos"].set("+")
                 r["val"].delete(0, "end")
         except Exception:
@@ -4671,7 +4965,7 @@ class App:
         for r in getattr(self, "ra_rows", []):
             self._ra_row_clear(r)
         try:
-            self.ra_state.set("已清空词条，重新选择后点「🔍 查价 / 分析」（或点「⭐ 推荐词条」）")
+            self.ra_state.set("已清空词条，重新输入 / 选择后点「🔍 查价 / 分析」（或点「⭐ 推荐词条」）")
         except Exception:
             pass
 
