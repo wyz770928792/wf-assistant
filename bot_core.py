@@ -176,7 +176,7 @@ def bounty_reply(world_key=None):
             for h in hubs:
                 lines.append(f"· {h.get('name')}：{h.get('reward', '')}")
                 if h.get("missions"):
-                    lines.append("  " + " / ".join(h["missions"]))
+                    lines.append("  任务类型：" + " / ".join(h["missions"]))
             ti = w.get("tier_info") or {}
             if ti.get("levels"):
                 lines.append("档位：" + " ｜ ".join(ti["levels"]))
@@ -186,7 +186,15 @@ def bounty_reply(world_key=None):
         if jobs:
             for j in jobs:
                 rot = f" · {j.get('rotation')} 轮" if j.get("rotation") else ""
-                lines.append(f"{j.get('levels', '?')} 级{rot}")
+                jt = j.get("job_type_zh") or ""
+                head = (jt + " · " if jt else "") + f"{j.get('levels', '?')} 级{rot}"
+                if j.get("endless"):
+                    head += " · 无尽"
+                if j.get("mastery"):
+                    head += f" · 段位{j.get('mastery')}"
+                if j.get("rotation_fallback"):
+                    head += "（该轮次暂无表，奖励为参考）"
+                lines.append(head)
                 rw = j.get("rewards") or []
                 if rw:
                     top = sorted(rw, key=lambda x: -(x.get("p") or 0))[:6]
@@ -481,9 +489,9 @@ def adversary_reply(text):
                    if ((a.get("owner") or {}).get("status") or "").lower() == "ingame"]
             lines = [f"🔍 {zh}（姐妹·信条武器，WM 拍卖）"]
             if ing:
-                lines.append(f"游戏中一口最低：{min(a['buyout_price'] for a in ing)}p")
+                lines.append(f"游戏中一口价最低：{min(a['buyout_price'] for a in ing)}p")
             if directs:
-                lines.append(f"全部一口最低：{min(a['buyout_price'] for a in directs)}p")
+                lines.append(f"全部一口价最低：{min(a['buyout_price'] for a in directs)}p")
             lines.append(f"在拍 {len(vis)} 条")
             lines.append("（在「玄骸搜索」页搜这把武器，可按元素%/幻纹筛选并联系卖家）")
             return "\n".join(lines)
