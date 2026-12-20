@@ -880,6 +880,11 @@ class App:
                     ")",
                     "exit /b 1",
                     ":ok",
+                    "rem 清掉旧进程（PyInstaller onefile）的环境变量：否则新 exe 会沿用旧解包目录（已删）→ 报 Failed to load Python DLL",
+                    "set \"_PYI_APPLICATION_HOME_DIR=\"",
+                    "set \"_PYI_ARCHIVE_FILE=\"",
+                    "set \"_PYI_PARENT_PROCESS_LEVEL=\"",
+                    "set \"_MEIPASS2=\"",
                     "start \"\" \"%TARGET%\"",
                     "del \"%NEW%\" >nul 2>&1",
                     "del \"%~f0\" >nul 2>&1",
@@ -890,8 +895,13 @@ class App:
                 flags = 0
                 for nm in ("DETACHED_PROCESS", "CREATE_NEW_PROCESS_GROUP", "CREATE_NO_WINDOW"):
                     flags |= getattr(subprocess, nm, 0)
+                # 给替换脚本 / 新 exe 一个干净的环境（去掉 PyInstaller 解包相关的变量，避免新 exe 复用旧 _MEI 目录）
+                env2 = dict(os.environ)
+                for _k in ("_PYI_APPLICATION_HOME_DIR", "_PYI_ARCHIVE_FILE",
+                           "_PYI_PARENT_PROCESS_LEVEL", "_MEIPASS2"):
+                    env2.pop(_k, None)
                 subprocess.Popen(["cmd", "/c", bat, target], creationflags=flags,
-                                 close_fds=True, cwd=upd_dir)
+                                 close_fds=True, cwd=upd_dir, env=env2)
                 ok = True
             except Exception as e:
                 err = str(e)[:140]
