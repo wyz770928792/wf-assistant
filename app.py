@@ -395,7 +395,7 @@ class App:
                   bg="#374151", fg="#e5e7eb", bd=0, padx=5, pady=1,
                   font=("Microsoft YaHei UI", 9), cursor="hand2",
                   activebackground="#4b5563").pack(side="left", padx=(2, 4))
-        ttk.Button(lang_row, text="登录 / 刷新令牌", command=self.do_login,
+        ttk.Button(lang_row, text="登录 / 刷新令牌", command=self.open_login_dialog,
                    style="Accent.TButton", width=15).pack(side="left")
         # 赞助 / 分享（左侧标题下方）
         tk.Button(link_row, text="♥ 赞助", bd=0, bg=HEADER_BG, fg="#f0c96b",
@@ -473,6 +473,8 @@ class App:
         # 在线状态常驻连接（网页上「游戏中」靠这个保持）
         self.ws_keeper = wsmod.StatusKeeper(on_change=self._on_wm_state_change)
         self.root.after(1200, self._start_ws_keeper)
+        # 保存过账号密码且当前没令牌 → 自动用账号密码登录（官方接口）
+        self.root.after(2200, lambda: threading.Thread(target=self._auto_account_login, daemon=True).start())
         # 自动跟价：上次开着就自动恢复
         self.root.after(3500, self._auto_resume)
         # 托盘常驻（关窗口最小化到托盘，保持在线 + 跟价）
@@ -1232,11 +1234,24 @@ class App:
     def _refresh_login_state(self, expired=False):
         try:
             if expired:
-                self.login_state.set("登录已过期 —— 请点「登录 / 刷新令牌」")
+                acc = auth.load_account() or {}
+                if acc.get("account") and acc.get("password"):
+                    self.login_state.set("登录已过期 —— 正在用保存的账号自动重登…")
+                    try:
+                        threading.Thread(target=self._auto_account_login,
+                                         kwargs={"force": True, "quiet": True}, daemon=True).start()
+                    except Exception:
+                        pass
+                else:
+                    self.login_state.set("登录已过期 —— 请点「登录 / 刷新令牌」")
             elif auth.has_token():
-                self.login_state.set(f"已登录（令牌剩余 {auth.remaining_days():.0f} 天）")
+                acc = (auth.load_account() or {}).get("account") or ""
+                if acc:
+                    self.login_state.set(f"已登录：{acc}（令牌剩余 {auth.remaining_days():.0f} 天）")
+                else:
+                    self.login_state.set(f"已登录（令牌剩余 {auth.remaining_days():.0f} 天）")
             else:
-                self.login_state.set("未登录 —— 请点左侧按钮登录")
+                self.login_state.set("未登录 —— 点右上角「登录 / 刷新令牌」")
         except Exception:
             self.login_state.set("未登录")
 
@@ -1277,6 +1292,7 @@ class App:
             ("遗物查询", "在查价·百科页：输入部件名查遗物，输入遗物名查掉落地点和兑换途径"),
             ("玄骸搜索", "玄骸（赤毒）/ 姐妹（信条）玩家拍卖：按价格或元素%排序、元素筛选、只看幻纹；信条/终幕武器的轮换兑换已移到「商人」页最上面两张卡片（每 4 天 0 点 UTC 换）"),
             ("俗称", "支持玩家外号：刀哥/诺娃/咖喱/摸尸/蛆甲…"),
+            ("登录（账号密码）", "点右上角「登录 / 刷新令牌」→ 弹窗里直接输入 warframe.market 账号（邮箱或用户名）+ 密码 → 点「登录」即可（走官方接口 api.warframe.market/v1/auth/signin，不用开浏览器）；勾「记住账号密码」→ 密码用 Windows 本机加密（DPAPI）保存，下次启动 / 令牌过期自动登录；也可以点「用浏览器登录（备用）」走老办法（浏览器登录后关闭浏览器窗口自动读令牌）；「退出登录」清除本机令牌和账号密码"),
             ("在线状态", "保持软件开着就会一直保持「游戏中」；关掉软件网页变离线"),
             ("托盘", "点 × 默认最小化到托盘（后台保持在线 + 自动跟价）；右键托盘图标：显示/在线状态/自动跟价/退出"),
             ("提醒", "订单被买走、WM 有未读私聊/通知 → 托盘气泡 + 提示音（设置里可关）"),
@@ -2544,7 +2560,169 @@ class App:
         config.log.info("已取消开机自启")
         return True, "已取消开机自启"
 
-    def do_login(self):
+    def open_login_dialog(self):
+        """登录窗口：输入 warframe.market 账号（邮箱/用户名）+ 密码 → 官方登录接口；浏览器登录保留为备用"""
+        logged = auth.has_token()
+        saved = auth.load_account() or {}
+        win = tk.Toplevel(self.root)
+        win.title("登录 warframe.market")
+        win.geometry("520x430")
+        win.configure(bg="#f5f6f8")
+        win.transient(self.root)
+        win.attributes("-topmost", True)
+        win.resizable(False, False)
+        tk.Label(win, text="账号登录", bg="#f5f6f8", fg="#1f2937",
+                 font=("Microsoft YaHei UI", 13, "bold")).pack(anchor="w", padx=22, pady=(16, 2))
+        tk.Label(win, text="输入你的 warframe.market 账号密码，软件直接向官方登录接口认证并自动拿令牌（不用开浏览器）。",
+                 bg="#f5f6f8", fg="#6b7280", font=("Microsoft YaHei UI", 9), wraplength=470, justify="left").pack(anchor="w", padx=22)
+        if logged:
+            acc_now = saved.get("account") or ""
+            tk.Label(win, text=f"当前：已登录{('（' + acc_now + '）') if acc_now else ''} ｜ 令牌剩余 {auth.remaining_days():.0f} 天 —— 重新输入密码可刷新登录",
+                     bg="#f5f6f8", fg="#16a34a", font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=22, pady=(6, 0))
+        form = tk.Frame(win, bg="#f5f6f8"); form.pack(fill="x", padx=22, pady=(12, 0))
+        tk.Label(form, text="账号（邮箱或用户名）：", bg="#f5f6f8", fg="#374151", width=19, anchor="w",
+                 font=("Microsoft YaHei UI", 9)).grid(row=0, column=0, sticky="w", pady=4)
+        acc_var = tk.StringVar(value=saved.get("account") or "")
+        acc_entry = ttk.Entry(form, textvariable=acc_var, width=32)
+        acc_entry.grid(row=0, column=1, sticky="w", pady=4)
+        tk.Label(form, text="密码：", bg="#f5f6f8", fg="#374151", width=19, anchor="w",
+                 font=("Microsoft YaHei UI", 9)).grid(row=1, column=0, sticky="w", pady=4)
+        pw_var = tk.StringVar(value=saved.get("password") or "")
+        pw_entry = ttk.Entry(form, textvariable=pw_var, width=32, show="\u25cf")
+        pw_entry.grid(row=1, column=1, sticky="w", pady=4)
+        show_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(form, text="显示密码", variable=show_var,
+                        command=lambda: pw_entry.config(show="" if show_var.get() else "\u25cf")).grid(
+            row=2, column=1, sticky="w", pady=(0, 2))
+        rem_var = tk.BooleanVar(value=(bool(saved.get("remember")) if saved.get("account") else True))
+        ttk.Checkbutton(win, text="记住账号密码（本机加密保存 → 下次启动 / 令牌过期自动登录）",
+                        variable=rem_var).pack(anchor="w", padx=22, pady=(6, 0))
+        tk.Label(win, text="账号密码只提交给官方登录接口 api.warframe.market（不经过第三方）；密码用 Windows 本机加密（DPAPI）保存在本机，只有当前用户能解密。",
+                 bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 8), wraplength=470, justify="left").pack(anchor="w", padx=22, pady=(4, 0))
+        st = tk.StringVar(value="")
+        tk.Label(win, textvariable=st, bg="#f5f6f8", fg="#dc2626",
+                 font=("Microsoft YaHei UI", 9), wraplength=470, justify="left").pack(anchor="w", padx=22, pady=(6, 0))
+        btns = tk.Frame(win, bg="#f5f6f8"); btns.pack(fill="x", padx=22, pady=(10, 12))
+
+        def close():
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+        def do_submit(e=None):
+            acc = acc_var.get().strip()
+            pw = pw_var.get()
+            if not acc:
+                st.set("请输入账号（邮箱或用户名）"); acc_entry.focus_set(); return "break"
+            if not pw:
+                st.set("请输入密码"); pw_entry.focus_set(); return "break"
+            st.set("正在登录…（连官方登录接口）")
+            btn_login.config(state="disabled")
+            try:
+                win.update_idletasks()
+            except Exception:
+                pass
+
+            def work():
+                try:
+                    tok, msg = auth.signin_account(acc, pw, remember=bool(rem_var.get()))
+                except Exception as ex:
+                    tok, msg = None, f"登录出错：{str(ex)[:60]}"
+
+                def done():
+                    if tok:
+                        config.log.info(f"账号登录成功（{acc}）")
+                        self.status.set(f"登录成功（{acc}）")
+                        close()
+                        self._after_account_login()
+                    else:
+                        config.log.warning(f"账号登录失败：{msg}")
+                        btn_login.config(state="normal")
+                        st.set(f"登录失败：{msg}")
+                self.root.after(0, done)
+            threading.Thread(target=work, daemon=True).start()
+            return "break"
+
+        btn_login = ttk.Button(btns, text="登录", command=do_submit, style="Accent.TButton", width=10)
+        btn_login.pack(side="left")
+        ttk.Button(btns, text="用浏览器登录（备用）",
+                   command=lambda: (close(), self.do_login_browser())).pack(side="left", padx=(8, 0))
+        if logged:
+            def logout():
+                try:
+                    auth.clear_jwt()
+                except Exception:
+                    pass
+                try:
+                    auth.clear_account()
+                except Exception:
+                    pass
+                try:
+                    self.ws_keeper.stop()
+                except Exception:
+                    pass
+                self.login_state.set("未登录")
+                self.wm_state.set("在线状态：未登录")
+                self.status.set("已退出登录（已清除本机令牌和保存的账号密码）")
+                config.log.info("已退出登录")
+                close()
+            ttk.Button(btns, text="退出登录", command=logout).pack(side="left", padx=(8, 0))
+        ttk.Button(btns, text="取消", command=close).pack(side="right")
+        acc_entry.bind("<Return>", lambda e: pw_entry.focus_set())
+        pw_entry.bind("<Return>", do_submit)
+        win.bind("<Escape>", lambda e: close())
+        try:
+            (pw_entry if (saved.get("account") or "") else acc_entry).focus_set()
+        except Exception:
+            pass
+        return win
+
+    def _after_account_login(self):
+        """账号登录成功后的收尾：刷新显示 + 重启在线状态连接 + 重置 watcher"""
+        self._refresh_login_state()
+        try:
+            self.ws_keeper.stop()
+        except Exception:
+            pass
+        self.root.after(600, self._start_ws_keeper)
+        try:
+            if getattr(self, "watcher", None):
+                self.watcher.reset()
+        except Exception:
+            pass
+
+    def _auto_account_login(self, force=False, quiet=False):
+        """启动 / 令牌过期时：用本机保存的账号密码自动登录（官方接口）"""
+        if getattr(self, "_auto_login_busy", False):
+            return
+        self._auto_login_busy = True
+        try:
+            acc = auth.load_account() or {}
+            if not (acc.get("account") and acc.get("password")):
+                return
+            if not force and auth.has_token():
+                return
+            if not quiet:
+                try:
+                    self.root.after(0, lambda: self.login_state.set("正在用已保存的账号自动登录…"))
+                except Exception:
+                    pass
+            tok, msg = auth.auto_signin()
+            if tok:
+                config.log.info(f"账号自动登录成功（{acc.get('account')}）")
+                self.root.after(0, self._after_account_login)
+                self.root.after(0, lambda: self.status.set(f"已自动登录（{acc.get('account')}）"))
+            else:
+                config.log.warning(f"账号自动登录失败：{msg}")
+                self.root.after(0, lambda: self.login_state.set(
+                    f"自动登录失败：{str(msg)[:26]} —— 点「登录 / 刷新令牌」重试"))
+        except Exception:
+            pass
+        finally:
+            self._auto_login_busy = False
+
+    def do_login_browser(self):
         self.login_state.set("正在用默认浏览器登录...")
         config.log.info("开始登录流程（默认浏览器）")
 
@@ -3112,7 +3290,7 @@ class App:
         self.list_submit_btn = ttk.Button(f, text="上架", command=self.do_list,
                                           style="Accent.TButton")
         self.list_submit_btn.pack(anchor="w", padx=10, pady=10)
-        ttk.Label(f, text="说明：上架 / 求购都走 API 自动完成（需已登录令牌，首次用默认浏览器登录）；"
+        ttk.Label(f, text="说明：上架 / 求购都走 API 自动完成（需已登录令牌，点右上角「登录 / 刷新令牌」直接输账号密码登录）；"
                           "求购 = 挂你想收的价格和数量，等别人卖给你。",
                   foreground="#888").pack(anchor="w", padx=10)
         return f
