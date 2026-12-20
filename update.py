@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """检查 / 自动更新（GitHub Releases）"""
 import re
+import time
 
 import requests
 import config
@@ -87,16 +88,22 @@ def _px(px):
     return {"http": px, "https": px} if px else None
 
 
-def _get(url, timeout=8, headers=None):
-    """GET 小请求：先按系统网络（系统代理/直连），失败再逐个试本机代理端口"""
+def _get(url, timeout=8, headers=None, tries=2):
+    """GET 小请求：先按系统网络（系统代理/直连），失败再逐个试本机代理端口；
+    没挂 VPN 时直连 GitHub 偶尔很慢 → 自动重试（tries 次），避免「检查更新」因一次超时被当成没新版"""
     h = {"User-Agent": _ua()}
     if headers:
         h.update(headers)
-    for px in [None] + [_px(p) for p in local_proxies()]:
-        try:
-            return requests.get(url, timeout=timeout, headers=h, proxies=px)
-        except Exception:
-            continue
+    for attempt in range(max(1, int(tries or 1))):
+        for px in [None] + [_px(p) for p in local_proxies()]:
+            try:
+                r = requests.get(url, timeout=timeout, headers=h, proxies=px)
+                if r is not None:
+                    return r
+            except Exception:
+                continue
+        if attempt + 1 < max(1, int(tries or 1)):
+            time.sleep(1.0)
     return None
 
 
@@ -156,7 +163,7 @@ def fetch_update_info():
         return None
     tag, assets, body, digests = None, {}, "", {}
     try:
-        r = _get(API_RELEASE.format(repo=repo), timeout=8,
+        r = _get(API_RELEASE.format(repo=repo), timeout=12, tries=2,
                  headers={"Accept": "application/vnd.github+json"})
         if r is not None and r.status_code == 200:
             j = r.json()
@@ -174,7 +181,7 @@ def fetch_update_info():
         pass
     if not tag:
         try:
-            r = _get(PAGE_LATEST.format(repo=repo), timeout=8)
+            r = _get(PAGE_LATEST.format(repo=repo), timeout=12, tries=2)
             if r is not None:
                 m = re.search(r"/releases/tag/([^/?#]+)", r.url or "")
                 if m:
