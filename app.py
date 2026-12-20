@@ -9,7 +9,6 @@ from tkinter import ttk, messagebox
 from PIL import ImageTk
 import api
 import auth
-import datasync
 import batch
 import bounty
 import config
@@ -46,7 +45,7 @@ def slugify(name):
     return re.sub(r'[^a-z0-9]+', '_', name.strip().lower()).strip('_')
 
 def load_items(force=False):
-    global _ITEMS, _ITEMS_LOADED
+    global _ITEMS_LOADED
     if _ITEMS_LOADED and not force:
         return _ITEMS
     try:
@@ -1669,8 +1668,10 @@ class App:
         def work():
             try:
                 self._cleanup_residue(manual=True)
-            except Exception as e:
-                self.root.after(0, lambda: messagebox.showwarning("清理空间", f"清理失败：{str(e)[:60]}", parent=self.root))
+            except Exception as ex:
+                _msg = str(ex)[:60]
+                self.root.after(0, lambda m=_msg: messagebox.showwarning(
+                    "清理空间", f"清理失败：{m}", parent=self.root))
         threading.Thread(target=work, daemon=True).start()
 
     @staticmethod
@@ -2579,15 +2580,31 @@ class App:
                 return
             exe = sys.executable
             bat = os.path.join(os.environ.get("TEMP", "."), "wf_relaunch.bat")
-            lines = ["@echo off", "ping -n 3 127.0.0.1 >nul", f'start "" "{exe}"', 'del "%~f0" >nul 2>&1']
+            lines = [
+                "@echo off",
+                "ping -n 3 127.0.0.1 >nul",
+                "rem 清掉旧进程（PyInstaller onefile）的环境变量：否则新 exe 会沿用旧解包目录（已删）→ 报 Failed to load Python DLL",
+                'set "_PYI_APPLICATION_HOME_DIR="',
+                'set "_PYI_ARCHIVE_FILE="',
+                'set "_PYI_PARENT_PROCESS_LEVEL="',
+                'set "_PYI_SPLASH_IPC="',
+                'set "_MEIPASS2="',
+                f'start "" "{exe}"',
+                'del "%~f0" >nul 2>&1',
+            ]
             with open(bat, "w", encoding="gbk", errors="ignore") as f:
                 f.write("\r\n".join(lines) + "\r\n")
             import subprocess
             flags = 0
             for nm in ("DETACHED_PROCESS", "CREATE_NEW_PROCESS_GROUP", "CREATE_NO_WINDOW"):
                 flags |= getattr(subprocess, nm, 0)
+            # 给重启脚本 / 新 exe 一个干净的环境（去掉 PyInstaller 解包相关变量，避免新 exe 复用旧 _MEI 目录）
+            env2 = dict(os.environ)
+            for _k in ("_PYI_APPLICATION_HOME_DIR", "_PYI_ARCHIVE_FILE",
+                       "_PYI_PARENT_PROCESS_LEVEL", "_PYI_SPLASH_IPC", "_MEIPASS2"):
+                env2.pop(_k, None)
             subprocess.Popen(["cmd", "/c", bat], creationflags=flags, close_fds=True,
-                             cwd=os.environ.get("TEMP", "."))
+                             cwd=os.environ.get("TEMP", "."), env=env2)
             self.status.set("正在按新界面设置重新打开…")
             self.root.after(300, self._quit_app)
         except Exception as e:
@@ -3141,8 +3158,12 @@ class App:
         self.root.after(1500, lambda: self._market_load(False))
         return f
 
-    def _market_load(self, force=False):
+    def _market_load(self, force=False, full=False, cb=None):
         if getattr(self, "_market_busy", False):
+            if cb is not None:
+                self._market_pending_cb = cb
+            if full:
+                self._market_pending_full = True
             return
         self._market_busy = True
         try:
@@ -3160,7 +3181,8 @@ class App:
         def work():
             data, err = None, ""
             try:
-                data = market.build_rank(progress=prog, force=force)
+                data = market.build_rank(progress=prog, force=force,
+                                         limit=(market.FULL_CANDIDATES if full else market.INITIAL_CANDIDATES))
             except Exception as e:
                 err = str(e)[:70]
                 try:
@@ -3177,6 +3199,25 @@ class App:
                 if data is not None:
                     self._market_data = data
                     self._render_market()
+                    _cb = cb or getattr(self, "_market_pending_cb", None)
+                    self._market_pending_cb = None
+                    if _cb:
+                        try:
+                            _cb(data)
+                        except Exception:
+                            pass
+                    elif getattr(self, "_market_pending_full", False):
+                        self._market_pending_full = False
+                        try:
+                            self._market_detail(getattr(self, "_market_pending_kind", "hot") or "hot")
+                        except Exception:
+                            pass
+                    elif not full:
+                        # 首屏 24 个统计到位后，后台悄悄把 Top 100 补齐 → 「查看详细」秒开
+                        try:
+                            self.root.after(1500, self._market_prefetch_full)
+                        except Exception:
+                            pass
                 else:
                     self.market_state.set(f"行情加载失败：{err} —— 点「刷新行情」重试")
             try:
@@ -3186,7 +3227,189 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     def do_market_refresh(self):
-        self._market_load(force=True)
+        # 手动刷新：先快速重拉 24 个候选（约 10 秒出结果）；完成后会自动在后台把 Top 100 补齐
+        self._market_load(force=True, full=False)
+
+    def _market_detail(self, kind):
+        """查看详细（Top 100）。热销 / 涨跌 需要先拉 100 个候选的成交统计；新挂单榜直接有。"""
+        data = getattr(self, "_market_data", None) or {}
+        if kind == "new" or (int(data.get("limit") or 0) >= market.FULL_CANDIDATES
+                             and len(data.get("cands") or []) >= market.FULL_CANDIDATES):
+            self._show_market_detail(kind, data)
+            return
+
+        self._market_pending_kind = kind
+        if getattr(self, "_market_full_busy", False) or getattr(self, "_market_busy", False):
+            self._market_pending_full = True
+            self.market_state.set("正在拉取 Top 100 成交统计…（后台预取中，马上就好）")
+            return
+
+        def after(d):
+            if d is not None and int(d.get("limit") or 0) >= market.FULL_CANDIDATES:
+                self._show_market_detail(kind, d)
+            else:
+                self._market_detail(kind)
+        self.market_state.set("正在拉取 Top 100 成交统计（约 30~50 秒，进度见状态栏）…")
+        self._market_load(force=False, full=True, cb=after)
+
+    def _market_prefetch_full(self):
+        """后台把 Top 100 候选的成交统计补齐（首屏 24 个之后）→ 点「查看详细」秒开"""
+        try:
+            if getattr(self, "_market_full_busy", False) or getattr(self, "_market_busy", False):
+                return
+            d = getattr(self, "_market_data", None) or {}
+            if int(d.get("limit") or 0) >= market.FULL_CANDIDATES:
+                return
+            self._market_full_busy = True
+
+            def work():
+                d2 = None
+                try:
+                    d2 = market.build_rank(progress=None, force=False, limit=market.FULL_CANDIDATES)
+                except Exception:
+                    d2 = None
+
+                def done():
+                    self._market_full_busy = False
+                    if d2 is None:
+                        return
+                    cur = getattr(self, "_market_data", None) or {}
+                    if int(d2.get("limit") or 0) >= market.FULL_CANDIDATES and int(cur.get("limit") or 0) < market.FULL_CANDIDATES:
+                        self._market_data = d2
+                        try:
+                            ts2 = float(d2.get("ts") or 0)
+                            self.market_state.set(
+                                f"更新于 {time.strftime('%H:%M', time.localtime(ts2))} · 近 4 小时新挂单 {d2.get('orders_total', 0)} 条 · 候选 {d2.get('top_n', 0)} 个（Top 100 已就绪）")
+                        except Exception:
+                            pass
+                    if getattr(self, "_market_pending_full", False) and not getattr(self, "_market_busy", False):
+                        self._market_pending_full = False
+                        k = getattr(self, "_market_pending_kind", "hot") or "hot"
+                        try:
+                            self._market_detail(k)
+                        except Exception:
+                            pass
+                try:
+                    self.root.after(0, done)
+                except Exception:
+                    self._market_full_busy = False
+            threading.Thread(target=work, daemon=True).start()
+        except Exception:
+            pass
+
+    def _show_market_detail(self, kind, data):
+        data = data or {}
+        BG = TH["bg"]
+        titles = {
+            "hot": ("热销排行", "🏆 热销排行 · Top 100", "近 48 小时成交量（候选：近 4 小时新挂单最多的 100 个物品）"),
+            "new": ("新挂单榜", "🆕 近 4 小时新挂单 · Top 100", "全站新挂单（卖 + 买），按条数"),
+            "up": ("涨幅榜", "📈 24h 涨幅 · Top 100", "24h 成交均价 vs 前 24h（候选里 48h 成交 ≥2 的）"),
+            "down": ("跌幅榜", "📉 24h 跌幅 · Top 100", "24h 成交均价 vs 前 24h（候选里 48h 成交 ≥2 的）"),
+        }
+        short, headtxt, subtxt = titles.get(kind, titles["hot"])
+        if kind == "new":
+            rows = list((data.get("recent") or [])[:100])
+        elif kind == "hot":
+            rows = market.hot_rank(data, 100)
+        else:
+            arr = [c for c in (data.get("cands") or [])
+                   if c.get("chg24") is not None and (c.get("vol48") or 0) >= 2]
+            arr.sort(key=lambda x: (-x["chg24"] if kind == "up" else x["chg24"], -(x.get("vol48") or 0)))
+            rows = arr[:100]
+        win = tk.Toplevel(self.root)
+        win.title(f"行情详细 · {short} Top 100")
+        win.configure(bg=BG)
+        win.transient(self.root)
+        win.attributes("-topmost", True)
+        tk.Label(win, text=headtxt, bg=BG, fg=TH["title"],
+                 font=("Microsoft YaHei UI", 13, "bold")).pack(anchor="w", padx=20, pady=(14, 1))
+        tk.Label(win, text=f"{subtxt} · 共 {len(rows)} 条 · 点物品名看 90 天走势", bg=BG, fg=TH["muted"],
+                 font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=20, pady=(0, 6))
+        wrap = tk.Frame(win, bg=BG)
+        wrap.pack(fill="both", expand=True, padx=20, pady=(0, 6))
+        cv = tk.Canvas(wrap, bg=BG, highlightthickness=0)
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=cv.yview)
+        inner = tk.Frame(cv, bg=BG)
+        inner.bind("<Configure>", lambda e: cv.configure(scrollregion=cv.bbox("all")))
+        _cw = cv.create_window((0, 0), window=inner, anchor="nw")
+        cv.bind("<Configure>", lambda e, w=_cw: cv.itemconfigure(w, width=e.width))
+        cv.configure(yscrollcommand=sb.set)
+        cv.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        if kind == "new":
+            cols = [("#", 30), ("物品", 300), ("新挂单", 60), ("卖 / 买", 80), ("数量", 56), ("最低卖价", 76), ("最高收价", 76)]
+        elif kind == "hot":
+            cols = [("#", 30), ("物品", 270), ("48h 成交", 70), ("成交均价", 72), ("24h 涨跌", 84),
+                    ("近4h新挂单", 110), ("最低卖价", 70), ("90天成交", 72)]
+        else:
+            cols = [("#", 30), ("物品", 280), ("24h 涨跌", 84), ("24h 均价", 76), ("前24h 均价", 80),
+                    ("48h 成交", 70), ("90天成交", 72)]
+        g = tk.Frame(inner, bg=BG)
+        g.pack(fill="x")
+        for ci, (cn, cw) in enumerate(cols):
+            tk.Label(g, text=cn, bg=BG, fg=TH["muted"], font=("Microsoft YaHei UI", 8),
+                     anchor="w").grid(row=0, column=ci, sticky="w", pady=(0, 3))
+            g.grid_columnconfigure(ci, minsize=cw)
+
+        def _link(r, c, it):
+            lb = tk.Label(g, text=(it.get("zh") or it.get("slug") or "?"), bg=BG, fg=TH["accent"],
+                          font=("Microsoft YaHei UI", 9), cursor="hand2")
+            lb.grid(row=r, column=c, sticky="w", pady=1)
+            lb.bind("<Button-1>", lambda e, s=it.get("slug"), z=it.get("zh"): self._market_show_trend(s, z))
+
+        for ri, it in enumerate(rows, 1):
+            tk.Label(g, text=str(ri), bg=BG, fg=TH["muted2"],
+                     font=("Microsoft YaHei UI", 9)).grid(row=ri, column=0, sticky="w", pady=1)
+            _link(ri, 1, it)
+            if kind == "new":
+                vals = [str(it.get("orders") or 0), f"{it.get('sell', 0)} / {it.get('buy', 0)}",
+                        str(it.get("qty") or 0),
+                        (f"{it['sell_min']}p" if it.get("sell_min") is not None else "—"),
+                        (f"{it['buy_max']}p" if it.get("buy_max") is not None else "—")]
+                for k, v in enumerate(vals):
+                    tk.Label(g, text=v, bg=BG, fg=TH["fg2"],
+                             font=("Microsoft YaHei UI", 9)).grid(row=ri, column=2 + k, sticky="w", pady=1)
+                continue
+            ch = it.get("chg24")
+            if kind == "hot":
+                if ch is None:
+                    ctxt, ccol = "—", TH["faint"]
+                elif ch > 0:
+                    ctxt, ccol = f"▲ {ch:+.1f}%", TH["ok"]
+                elif ch < 0:
+                    ctxt, ccol = f"▼ {ch:+.1f}%", TH["danger2"]
+                else:
+                    ctxt, ccol = "0.0%", TH["muted2"]
+                cells = [((str(it["vol48"]) if it.get("vol48") is not None else "—"), TH["fg"]),
+                         (f"{it['avg48']:g}p" if it.get("avg48") is not None else "—", TH["fg2"]),
+                         (ctxt, ccol),
+                         (f"{it.get('orders', 0)}（卖{it.get('sell', 0)}/买{it.get('buy', 0)}）", TH["muted2"]),
+                         (f"{it['sell_min']}p" if it.get("sell_min") is not None else "—", TH["fg2"]),
+                         (str(it.get("vol90") or "—"), TH["muted2"])]
+            else:
+                ccol = TH["ok"] if (ch or 0) >= 0 else TH["danger2"]
+                cells = [(f"{ch:+.1f}%", ccol),
+                         (f"{it['avg24']:g}p" if it.get("avg24") is not None else "—", TH["fg2"]),
+                         (f"{it['avg_prev24']:g}p" if it.get("avg_prev24") is not None else "—", TH["muted2"]),
+                         (str(it.get("vol48") or "—"), TH["fg"]),
+                         (str(it.get("vol90") or "—"), TH["muted2"])]
+            for k, (v, col) in enumerate(cells):
+                tk.Label(g, text=v, bg=BG, fg=col,
+                         font=("Microsoft YaHei UI", 9)).grid(row=ri, column=2 + k, sticky="w", pady=1)
+        if not rows:
+            tk.Label(inner, text="暂无数据", bg=BG, fg=TH["muted"],
+                     font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=10, pady=10)
+        tk.Frame(inner, bg=BG, height=6).pack()
+        foot = tk.Frame(win, bg=BG)
+        foot.pack(fill="x", padx=20, pady=(4, 12))
+        tk.Label(foot, text="数据：warframe.market 官方接口（缓存 20 分钟）", bg=BG, fg=TH["faint"],
+                 font=("Microsoft YaHei UI", 8)).pack(side="left")
+        ttk.Button(foot, text="关闭", command=win.destroy).pack(side="right")
+        try:
+            win.geometry("900x660+380+100")
+            win.minsize(760, 420)
+        except Exception:
+            pass
 
     def _render_market(self):
         data = self._market_data or {}
@@ -3198,41 +3421,55 @@ class App:
             f"更新于 {time.strftime('%H:%M', time.localtime(ts))} · 近 4 小时新挂单 {data.get('orders_total', 0)} 条 · 候选 {data.get('top_n', 0)} 个")
         BG = TH["bg"]
 
-        def head(text, sub=""):
+        def head(text, sub="", action=None):
             fr = tk.Frame(inner, bg=BG)
             fr.pack(fill="x", padx=10, pady=(12, 2))
+            if action:
+                atxt, acmd = action
+                tk.Button(fr, text=atxt, command=acmd, bd=0, bg=BG, fg=TH["accent"],
+                          activebackground=BG, activeforeground=TH["accent_hi"],
+                          font=("Microsoft YaHei UI", 9), cursor="hand2", relief="flat",
+                          highlightthickness=0).pack(side="right", padx=(6, 4))
             tk.Label(fr, text=text, bg=BG, fg=TH["title"],
                      font=("Microsoft YaHei UI", 11, "bold")).pack(side="left")
             if sub:
                 tk.Label(fr, text=sub, bg=BG, fg=TH["muted"],
                          font=("Microsoft YaHei UI", 8)).pack(side="left", padx=(8, 0), pady=(3, 0))
 
-        def item_link(parent, r, c, it, padx=(0, 10)):
+        def link_in(parent, r, c, it):
             lb = tk.Label(parent, text=(it.get("zh") or it.get("slug") or "?"), bg=BG, fg=TH["accent"],
                           font=("Microsoft YaHei UI", 9), cursor="hand2")
-            lb.grid(row=r, column=c, sticky="w", padx=padx, pady=1)
+            lb.grid(row=r, column=c, sticky="w", padx=(0, 8), pady=1)
             lb.bind("<Button-1>", lambda e, s=it.get("slug"), z=it.get("zh"): self._market_show_trend(s, z))
 
-        # ---- 热销排行 ----
-        hot = market.hot_rank(data, 10)
-        head("🏆 热销排行", f"近 48 小时成交量 · 候选：近 4 小时新挂单最多的 {data.get('top_n', 0)} 个物品")
+        def two_col(rows, cols, rowfn, per=10):
+            """分列展示：左右两列，每列 per 条（默认 20 条）"""
+            wrap = tk.Frame(inner, bg=BG)
+            wrap.pack(fill="x", padx=14)
+            for ci in range(2):
+                sub = rows[ci * per:(ci + 1) * per]
+                g = tk.Frame(wrap, bg=BG)
+                g.pack(side="left", fill="x", expand=True, padx=(0, 20) if ci == 0 else (0, 0))
+                for k, (cn, cw) in enumerate(cols):
+                    tk.Label(g, text=cn, bg=BG, fg=TH["muted"], font=("Microsoft YaHei UI", 8),
+                             anchor="w").grid(row=0, column=k, sticky="w", padx=(0, 8), pady=(0, 2))
+                    g.grid_columnconfigure(k, minsize=cw)
+                for ri, it in enumerate(sub, 1):
+                    rowfn(g, ri, it, ci * per + ri)
+
+        # ---- 热销排行（分列 20 条）----
+        hot = market.hot_rank(data, 20)
+        head("🏆 热销排行", "近 48 小时成交量 · 显示 20 条（分两列）",
+             action=("查看详细（Top 100）›", lambda: self._market_detail("hot")))
         if not hot:
             tk.Label(inner, text="暂无足够成交数据（或还没加载完）", bg=BG, fg=TH["muted"],
                      font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=14)
         else:
-            g = tk.Frame(inner, bg=BG)
-            g.pack(fill="x", padx=14)
-            cols = [("#", 26), ("物品", 250), ("48h 成交", 70), ("成交均价", 72), ("24h 涨跌", 86),
-                    ("近4h新挂单", 120), ("最低卖价", 70)]
-            for ci, (cn, cw) in enumerate(cols):
-                tk.Label(g, text=cn, bg=BG, fg=TH["muted"], font=("Microsoft YaHei UI", 8),
-                         anchor="w").grid(row=0, column=ci, sticky="w", pady=(0, 2))
-                g.grid_columnconfigure(ci, minsize=cw)
-            for ri, it in enumerate(hot, 1):
-                tk.Label(g, text=str(ri), bg=BG, fg=TH["muted2"],
+            def hot_row(g, ri, it, rank):
+                tk.Label(g, text=str(rank), bg=BG, fg=TH["muted2"],
                          font=("Microsoft YaHei UI", 9)).grid(row=ri, column=0, sticky="w", pady=1)
-                item_link(g, ri, 1, it)
-                tk.Label(g, text=str(it.get("vol48") or 0), bg=BG, fg=TH["fg"],
+                link_in(g, ri, 1, it)
+                tk.Label(g, text=(str(it["vol48"]) if it.get("vol48") is not None else "—"), bg=BG, fg=TH["fg"],
                          font=("Microsoft YaHei UI", 9, "bold")).grid(row=ri, column=2, sticky="w", pady=1)
                 avg = it.get("avg48")
                 tk.Label(g, text=(f"{avg:g}p" if avg is not None else "—"), bg=BG, fg=TH["fg2"],
@@ -3248,21 +3485,24 @@ class App:
                     ctxt, ccol = "0.0%", TH["muted2"]
                 tk.Label(g, text=ctxt, bg=BG, fg=ccol,
                          font=("Microsoft YaHei UI", 9)).grid(row=ri, column=4, sticky="w", pady=1)
-                tk.Label(g, text=f"{it.get('orders', 0)}（卖{it.get('sell', 0)}/买{it.get('buy', 0)}）", bg=BG,
-                         fg=TH["muted2"], font=("Microsoft YaHei UI", 9)).grid(row=ri, column=5, sticky="w", pady=1)
-                sm = it.get("sell_min")
-                tk.Label(g, text=(f"{sm}p" if sm is not None else "—"), bg=BG, fg=TH["fg2"],
-                         font=("Microsoft YaHei UI", 9)).grid(row=ri, column=6, sticky="w", pady=1)
 
-        # ---- 涨跌榜 ----
-        up, down = market.movers(data, 5)
+            two_col(hot, [("#", 20), ("物品", 152), ("48h成交", 54), ("均价", 46), ("24h涨跌", 66)], hot_row)
+
+        # ---- 涨跌榜（各 10 条 = 20 条）----
+        up, down = market.movers(data, 10)
         mrow = tk.Frame(inner, bg=BG)
-        mrow.pack(fill="x", padx=10, pady=(10, 2))
-        for title, arr in (("📈 24h 涨幅 Top", up), ("📉 24h 跌幅 Top", down)):
+        mrow.pack(fill="x", padx=10, pady=(12, 2))
+        for title, arr, kind in (("📈 24h 涨幅 Top 10", up, "up"), ("📉 24h 跌幅 Top 10", down, "down")):
             box = tk.Frame(mrow, bg=BG)
             box.pack(side="left", fill="x", expand=True, padx=(4, 16))
-            tk.Label(box, text=title, bg=BG, fg=TH["title"],
-                     font=("Microsoft YaHei UI", 11, "bold")).pack(anchor="w")
+            hb = tk.Frame(box, bg=BG)
+            hb.pack(fill="x")
+            tk.Button(hb, text="查看详细 ›", command=lambda k=kind: self._market_detail(k), bd=0, bg=BG,
+                      fg=TH["accent"], activebackground=BG, activeforeground=TH["accent_hi"],
+                      font=("Microsoft YaHei UI", 8), cursor="hand2", relief="flat",
+                      highlightthickness=0).pack(side="right")
+            tk.Label(hb, text=title, bg=BG, fg=TH["title"],
+                     font=("Microsoft YaHei UI", 11, "bold")).pack(side="left")
             tk.Label(box, text="24h 成交均价 vs 前 24h（候选里 48h 成交 ≥2 的）", bg=BG, fg=TH["muted"],
                      font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(0, 2))
             if not arr:
@@ -3282,43 +3522,33 @@ class App:
                 tk.Label(r, text=f"现约 {it.get('avg24') or '—'}p", bg=BG, fg=TH["muted2"],
                          font=("Microsoft YaHei UI", 8)).pack(side="left", padx=(8, 0))
 
-        # ---- 新挂单榜 ----
-        head("🆕 近 4 小时新挂单 Top 12", "全站新挂单（卖 + 买），按条数")
-        rec = (data.get("recent") or [])[:12]
+        # ---- 新挂单榜（分列 20 条）----
+        head("🆕 近 4 小时新挂单 Top 20", "全站新挂单（卖 + 买），按条数 · 显示 20 条",
+             action=("查看详细（Top 100）›", lambda: self._market_detail("new")))
+        rec = (data.get("recent") or [])[:20]
         if not rec:
             tk.Label(inner, text="暂无新挂单数据", bg=BG, fg=TH["muted"],
                      font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=14)
         else:
-            g2 = tk.Frame(inner, bg=BG)
-            g2.pack(fill="x", padx=14)
-            cols2 = [("#", 26), ("物品", 260), ("新挂单", 60), ("卖 / 买", 80), ("数量", 52),
-                     ("最低卖价", 70), ("最高收价", 70)]
-            for ci, (cn, cw) in enumerate(cols2):
-                tk.Label(g2, text=cn, bg=BG, fg=TH["muted"], font=("Microsoft YaHei UI", 8),
-                         anchor="w").grid(row=0, column=ci, sticky="w", pady=(0, 2))
-                g2.grid_columnconfigure(ci, minsize=cw)
-            for ri, it in enumerate(rec, 1):
-                tk.Label(g2, text=str(ri), bg=BG, fg=TH["muted2"],
+            def new_row(g, ri, it, rank):
+                tk.Label(g, text=str(rank), bg=BG, fg=TH["muted2"],
                          font=("Microsoft YaHei UI", 9)).grid(row=ri, column=0, sticky="w", pady=1)
-                item_link(g2, ri, 1, it)
-                tk.Label(g2, text=str(it.get("orders") or 0), bg=BG, fg=TH["fg"],
+                link_in(g, ri, 1, it)
+                tk.Label(g, text=str(it.get("orders") or 0), bg=BG, fg=TH["fg"],
                          font=("Microsoft YaHei UI", 9, "bold")).grid(row=ri, column=2, sticky="w", pady=1)
-                tk.Label(g2, text=f"{it.get('sell', 0)} / {it.get('buy', 0)}", bg=BG, fg=TH["fg2"],
+                tk.Label(g, text=f"{it.get('sell', 0)} / {it.get('buy', 0)}", bg=BG, fg=TH["fg2"],
                          font=("Microsoft YaHei UI", 9)).grid(row=ri, column=3, sticky="w", pady=1)
-                tk.Label(g2, text=str(it.get("qty") or 0), bg=BG, fg=TH["fg2"],
+                tk.Label(g, text=str(it.get("qty") or 0), bg=BG, fg=TH["fg2"],
                          font=("Microsoft YaHei UI", 9)).grid(row=ri, column=4, sticky="w", pady=1)
-                sm = it.get("sell_min")
-                bm = it.get("buy_max")
-                tk.Label(g2, text=(f"{sm}p" if sm is not None else "—"), bg=BG, fg=TH["fg2"],
-                         font=("Microsoft YaHei UI", 9)).grid(row=ri, column=5, sticky="w", pady=1)
-                tk.Label(g2, text=(f"{bm}p" if bm is not None else "—"), bg=BG, fg=TH["fg2"],
-                         font=("Microsoft YaHei UI", 9)).grid(row=ri, column=6, sticky="w", pady=1)
+
+            two_col(rec, [("#", 20), ("物品", 200), ("新挂单", 48), ("卖 / 买", 56), ("数量", 38)], new_row)
 
         # ---- 我的销售排行 ----
         try:
-            mine, n_names, n_trades = market.my_sales(8)
+            _ms = market.my_sales(8)
+            mine, n_trades = _ms[0], _ms[2]
         except Exception:
-            mine, n_names, n_trades = [], 0, 0
+            mine, n_trades = [], 0
         head("🧾 我的销售排行", f"基于本机成交/下架记录（订单从「我的订单」消失时自动记）· 共 {n_trades} 条")
         if not mine:
             tk.Label(inner, text="还没有成交/下架记录 —— 订单从「我的订单」消失时会自动记一笔（在「自动跟价·监控」页也能看）。",
@@ -6603,7 +6833,6 @@ class App:
 
         # 兑换途径
         bx = section("兑换途径")
-        rows = []
         varzia_row = tk.Frame(bx, bg=TH["card"])
         varzia_row.pack(fill="x", pady=1)
         varzia_row.columnconfigure(1, weight=1)
