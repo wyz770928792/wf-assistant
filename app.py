@@ -22,6 +22,11 @@ import rotation
 import tray as traymod
 import watch as watchmod
 import history
+import themes
+import market
+
+# ---- 当前主题（app.py 里所有颜色都走这里；切换主题：设置 → 主题配色，重启生效）----
+TH = themes.palette(themes.current_key())
 
 API = "https://api.warframe.market/v2"
 HEADERS = {
@@ -77,12 +82,12 @@ def select_region(img):
     canvas.create_image(ox, oy, anchor='nw', image=photo)
     canvas.photo = photo
     # 顶部操作横幅（避免用户以为界面卡住/直接跳过框选）
-    canvas.create_rectangle(0, 0, sw, 52, fill="#111827", outline="")
+    canvas.create_rectangle(0, 0, sw, 52, fill=TH["bg"], outline="")
     canvas.create_text(sw // 2, 26,
                        text="按住鼠标左键拖动，框选要识别的物品区域    ·    ESC 取消    ·    双击=全屏识别",
-                       fill="#ffffff", font=("Microsoft YaHei UI", 12, "bold"))
+                       fill=TH["fg"], font=("Microsoft YaHei UI", 12, "bold"))
     hint = canvas.create_text(sw // 2, sh - 30, text="",
-                              fill="#fca5a5", font=("Microsoft YaHei UI", 11, "bold"))
+                              fill=TH["danger3"], font=("Microsoft YaHei UI", 11, "bold"))
     state = {'x1': None, 'y1': None, 'rect': None, 'result': None}
 
     def press(e):
@@ -94,7 +99,7 @@ def select_region(img):
         if state['rect']:
             canvas.delete(state['rect'])
         state['rect'] = canvas.create_rectangle(state['x1'], state['y1'], e.x, e.y,
-                                                outline='#ff3333', width=3)
+                                                outline=TH["danger4"], width=3)
 
     def release(e):
         if state['x1'] is None:
@@ -308,7 +313,7 @@ class App:
             root.bind_all("<Control-Key-0>", lambda e: (self._zoom_step(0), "break")[1])
         except Exception:
             pass
-        root.configure(bg="#f5f6f8")
+        root.configure(bg=TH["bg"])
         api.set_lang(self.settings.get("language", "zh"))
         config.log.info("应用启动")
         self._sync_changelog()
@@ -321,55 +326,47 @@ class App:
 
         self._setup_style()
 
-        # 顶部头图（Warframe 风格深色渐变 + 菱形纹样 + 金色底线）
-        HEADER_BG = "#111d30"
+        # 顶部：平色（不要头图/花纹，素）
+        HEADER_BG = TH["bg"]
         _compact = bool(getattr(self, "_compact_ui", False))
         _sc = float(getattr(self, "_ui_scale", 1.0) or 1.0)
-        _hdr_h = int((100 if _compact else 126) * _sc)
+        _hdr_h = int((86 if _compact else 102) * _sc)
         header = tk.Frame(root, bg=HEADER_BG, height=_hdr_h)
         header.pack(fill="x")
         header.pack_propagate(False)
-        try:
-            from PIL import Image as _Img
-            _bg = _Img.open(resource_path("header_bg.png"))
-            _bg = _bg.resize((1600, _hdr_h), _Img.LANCZOS)
-            self._header_bg = ImageTk.PhotoImage(_bg)
-            _bglbl = tk.Label(header, image=self._header_bg, bd=0, bg=HEADER_BG)
-            _bglbl.place(x=0, y=0)
-        except Exception:
-            pass
-        _logo_sz = int((56 if _compact else 72) * _sc)
+        _logo_sz = int((40 if _compact else 48) * _sc)
         try:
             from PIL import Image as _Img2
             ico = _Img2.open(resource_path("logo.png")).resize((_logo_sz, _logo_sz), _Img2.LANCZOS)
             self._header_icon = ImageTk.PhotoImage(ico)
             tk.Label(header, image=self._header_icon, bg=HEADER_BG, bd=0).pack(
-                side="left", padx=(int(14 * _sc), int(10 * _sc)), pady=(8 if _compact else 12))
+                side="left", padx=(int(16 * _sc), int(10 * _sc)), pady=(5 if _compact else 9))
         except Exception:
             pass
         # 登录区（右侧）：两行状态 + 一行控件（语言/状态/帮助/登录）——先 pack，保证窗口窄时不被挤掉
         login_box = tk.Frame(header, bg=HEADER_BG)
-        login_box.pack(side="right", padx=(6, 8 if _compact else 14), pady=(6 if _compact else 10, 4))
+        login_box.pack(side="right", padx=(6, 8 if _compact else 16), pady=(5 if _compact else 8, 3))
         tbox = tk.Frame(header, bg=HEADER_BG)
-        tbox.pack(side="left", pady=(8 if _compact else 14))
-        tk.Label(tbox, text="WF-ASSISTANT", bg=HEADER_BG, fg="#f0c96b",
-                 font=("Microsoft YaHei UI", 15 if _compact else 17, "bold")).pack(anchor="w")
-        tk.Label(tbox, text="WARFRAME 市场交易助手  ·  非官方", bg=HEADER_BG, fg="#8fa3bd",
+        tbox.pack(side="left", pady=(5 if _compact else 9))
+        tk.Label(tbox, text="WF-ASSISTANT", bg=HEADER_BG, fg=TH["brand"],
+                 font=("Microsoft YaHei UI", 15 if _compact else 18, "bold")).pack(anchor="w")
+        tk.Label(tbox, text="WARFRAME 市场交易助手  ·  非官方", bg=HEADER_BG, fg=TH["faint3"],
                  font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(1, 0))
-        if not _compact:
-            tk.Frame(tbox, bg="#2a6b8a", height=2, width=210).pack(anchor="w", pady=(5, 4))
         link_row = tk.Frame(tbox, bg=HEADER_BG)
         link_row.pack(anchor="w")
+        _chip = HEADER_BG
+        _lrow = tk.Frame(login_box, bg=HEADER_BG)
+        _lrow.pack(anchor="e", pady=(0, 4))
         self.login_state = tk.StringVar()
-        tk.Label(login_box, textvariable=self.login_state, bg=HEADER_BG, fg="#c9d6e6",
-                 font=("Microsoft YaHei UI", 9)).pack(anchor="e")
+        tk.Label(_lrow, textvariable=self.login_state, bg=_chip, fg=TH["fg2"],
+                 font=("Microsoft YaHei UI", 9), padx=0, pady=2).pack(side="right")
         self.wm_state = tk.StringVar(value="在线状态：未连接")
-        tk.Label(login_box, textvariable=self.wm_state, bg=HEADER_BG, fg="#8fa3bd",
-                 font=("Microsoft YaHei UI", 8)).pack(anchor="e", pady=(0, 5))
+        tk.Label(_lrow, textvariable=self.wm_state, bg=_chip, fg=TH["muted"],
+                 font=("Microsoft YaHei UI", 8), padx=0, pady=2).pack(side="right", padx=(0, 12))
         # 语言 + 状态 + 帮助 + 登录（同一行）
         lang_row = tk.Frame(login_box, bg=HEADER_BG)
         lang_row.pack(anchor="e", pady=(2, 0))
-        tk.Label(lang_row, text="语言", bg=HEADER_BG, fg="#8fa3bd",
+        tk.Label(lang_row, text="语言", bg=HEADER_BG, fg=TH["faint3"],
                  font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(0, 4))
         self.lang_var = tk.StringVar(
             value="English" if str(self.settings.get("language", "zh")).startswith("en") else "中文")
@@ -377,7 +374,7 @@ class App:
                                width=6, values=["中文", "English"], takefocus=0)
         lang_cb.pack(side="left")
         lang_cb.bind("<<ComboboxSelected>>", lambda e: (self._on_lang_change(), self._combo_done(e)))
-        tk.Label(lang_row, text=" 状态", bg=HEADER_BG, fg="#8fa3bd",
+        tk.Label(lang_row, text=" 状态", bg=HEADER_BG, fg=TH["faint3"],
                  font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(0, 4))
         _st_saved = str(self.settings.get("wm_status", "游戏中"))
         if _st_saved not in ("游戏中", "在线", "不可见"):
@@ -388,73 +385,114 @@ class App:
         status_cb.pack(side="left")
         status_cb.bind("<<ComboboxSelected>>", lambda e: (self._set_wm_status(), self._combo_done(e)))
         tk.Button(lang_row, text="⚙", command=self.show_settings, width=2,
-                  bg="#374151", fg="#e5e7eb", bd=0, padx=5, pady=1,
+                  bg=HEADER_BG, fg=TH["fg3"], bd=0, padx=6, pady=1,
                   font=("Microsoft YaHei UI", 9), cursor="hand2",
-                  activebackground="#4b5563").pack(side="left", padx=(8, 2))
+                  activebackground=TH["hover"], activeforeground=TH["accent_hi"],
+                  relief="flat", highlightthickness=0).pack(side="left", padx=(8, 2))
         tk.Button(lang_row, text="?", command=self.show_help, width=2,
-                  bg="#374151", fg="#e5e7eb", bd=0, padx=5, pady=1,
+                  bg=HEADER_BG, fg=TH["fg3"], bd=0, padx=6, pady=1,
                   font=("Microsoft YaHei UI", 9), cursor="hand2",
-                  activebackground="#4b5563").pack(side="left", padx=(2, 4))
+                  activebackground=TH["hover"], activeforeground=TH["accent_hi"],
+                  relief="flat", highlightthickness=0).pack(side="left", padx=(2, 4))
+        tk.Button(lang_row, text="💬 话术", command=self.show_quick_replies, bd=0,
+                  bg=HEADER_BG, fg=TH["fg3"], padx=6, pady=1,
+                  font=("Microsoft YaHei UI", 9), cursor="hand2",
+                  activebackground=TH["hover"], activeforeground=TH["accent_hi"],
+                  relief="flat", highlightthickness=0).pack(side="left", padx=(2, 4))
         ttk.Button(lang_row, text="登录 / 刷新令牌", command=self.open_login_dialog,
                    style="Accent.TButton", width=15).pack(side="left")
         # 赞助 / 分享（左侧标题下方）
-        tk.Button(link_row, text="♥ 赞助", bd=0, bg=HEADER_BG, fg="#f0c96b",
+        tk.Button(link_row, text="♥ 赞助", bd=0, bg=HEADER_BG, fg=TH["brand2"],
                   font=("Microsoft YaHei UI", 8), activebackground=HEADER_BG,
                   cursor="hand2", command=self.show_sponsor).pack(side="left", padx=(0, 12))
-        tk.Button(link_row, text="↗ 分享", bd=0, bg=HEADER_BG, fg="#6fc7e6",
+        tk.Button(link_row, text="↗ 分享", bd=0, bg=HEADER_BG, fg=TH["muted"],
                   font=("Microsoft YaHei UI", 8), activebackground=HEADER_BG,
                   cursor="hand2", command=self.show_share).pack(side="left")
         self._refresh_login_state()
 
-        # 底部状态栏（先占底，避免被内容挤掉）
-        status_bar = tk.Frame(root, bg="#0e1828")
+        # 底部状态栏（平色）
+        status_bar = tk.Frame(root, bg=TH["bg"])
         status_bar.pack(fill="x", side="bottom")
         self.status = tk.StringVar(value="就绪")
-        tk.Label(status_bar, textvariable=self.status, anchor="w", bg="#0e1828", fg="#9fb4cc",
-                 font=("Microsoft YaHei UI", 9)).pack(side="left", padx=12, pady=5)
-        tk.Label(status_bar, text=f"v{config.VERSION} · 非官方工具", bg="#0e1828", fg="#5f7590",
-                 font=("Microsoft YaHei UI", 9)).pack(side="right", padx=12, pady=5)
+        tk.Label(status_bar, textvariable=self.status, anchor="w", bg=TH["bg"], fg=TH["muted"],
+                 font=("Microsoft YaHei UI", 9)).pack(side="left", padx=14, pady=5)
+        tk.Label(status_bar, text=f"v{config.VERSION} · 非官方工具", bg=TH["bg"], fg=TH["faint"],
+                 font=("Microsoft YaHei UI", 9)).pack(side="right", padx=14, pady=5)
+        tk.Frame(root, bg=TH["subtle"], height=1).pack(side="bottom", fill="x")
 
-        # 导航栏（两排，深色游戏风）
-        self.nav_bar = tk.Frame(root, bg="#152238", highlightbackground="#243654",
-                                highlightthickness=1)
-        self.nav_bar.pack(fill="x", padx=14, pady=(10, 0))
-        self.nav_row1 = tk.Frame(self.nav_bar, bg="#152238")
-        self.nav_row1.pack(fill="x")
-        self.nav_row2 = tk.Frame(self.nav_bar, bg="#152238")
-        self.nav_row2.pack(fill="x")
-        self.content = tk.Frame(root, bg="#f5f6f8")
-        self.content.pack(fill="both", expand=True, padx=14, pady=(8, 8))
-        self.nav_buttons, self.tab_frames = [], []
+        # 导航栏：平色单行（无底色块 / 无下划线；选中 = 金棕字加粗）
+        NAV_BG = TH["bg"]
+        self.nav_bar = tk.Frame(root, bg=NAV_BG)
+        self.nav_bar.pack(fill="x")
+        self.content = tk.Frame(root, bg=TH["bg"])
+        # 页面标题（大标题 + 小字说明，无竖条）
+        self.page_head = tk.Frame(root, bg=TH["bg"])
+        self.page_head.pack(fill="x", padx=16, pady=(10, 0))
+        self.page_title = tk.StringVar(value="")
+        tk.Label(self.page_head, textvariable=self.page_title, bg=TH["bg"], fg=TH["title"],
+                 font=("Microsoft YaHei UI", 15, "bold")).pack(side="left")
+        self.page_sub = tk.StringVar(value="")
+        tk.Label(self.page_head, textvariable=self.page_sub, bg=TH["bg"], fg=TH["faint2"],
+                 font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(10, 0), pady=(6, 0))
+        self._page_meta = {
+            "百科": ("📖 百科", "查价 · 获取方式 · 遗物查询 · 对照表"),
+            "行情": ("📊 行情 · 排行", "热销排行 · 涨跌榜 · 新挂单榜 · 我的销售排行"),
+            "上架": ("🏷️ 上架", "手动上架 / 截图批量上架（出售 · 求购）"),
+            "自动跟价·监控": ("📈 自动跟价 · 监控", "自动跟价 · 目标价提醒 · 成交 / 下架记录"),
+            "我的订单": ("🧾 我的订单", "查看 / 改价 / 标记已售 / 批量操作 / 导出 CSV"),
+            "紫卡": ("🔮 紫卡", "搜索 + 分析 · 词条评分 · 参考价 · 裸卡查价"),
+            "玄骸搜索": ("💀 玄骸搜索", "玄骸（赤毒）/ 姐妹（信条）玩家拍卖"),
+            "世界状态": ("🪐 世界状态", "循环 · 入侵 · 裂隙 · 虚空商人 …"),
+            "赏金": ("🎯 赏金", "任务类型 · 当前轮次奖励 · 全部轮次奖励"),
+            "商人": ("🏪 商人", "信条 / 终幕轮换 · Baro · Darvo · 瓦奇娅 · 泰辛 · 言录使"),
+        }
+        self.content.pack(fill="both", expand=True, padx=16, pady=(0, 8))
+        self.nav_buttons, self.tab_frames, self.nav_wraps, self.nav_inds = [], [], [], []
         tabs = [
-            ("查价·百科", self.build_price_tab, 1),
+            ("百科", self.build_price_tab, 1),
+            ("行情", self.build_market_tab, 1),
             ("上架", self.build_list_shot_tab, 1),
-            ("对照表", self.build_check_tab, 1),
             ("自动跟价·监控", self.build_auto_watch_tab, 1),
             ("我的订单", self.build_orders_tab, 1),
-            ("紫卡", self.build_riven_tab, 2),
-            ("玄骸搜索", self.build_lich_tab, 2),
-            ("世界状态", self.build_world_tab, 2),
-            ("赏金", self.build_bounty_tab, 2),
-            ("商人", self.build_vendor_tab, 2),
+            ("紫卡", self.build_riven_tab, 1),
+            ("玄骸搜索", self.build_lich_tab, 1),
+            ("世界状态", self.build_world_tab, 1),
+            ("赏金", self.build_bounty_tab, 1),
+            ("商人", self.build_vendor_tab, 1),
         ]
         for i, (name, builder, row) in enumerate(tabs):
             frame = builder(self.content)
             self.tab_frames.append(frame)
-            parent = self.nav_row1 if row == 1 else self.nav_row2
-            btn = tk.Button(parent, text=name, bd=0, bg="#152238", fg="#b9c8dc",
+            wrap = tk.Frame(self.nav_bar, bg=NAV_BG)
+            wrap.pack(side="left", fill="x", expand=True)
+            ind = tk.Frame(wrap, bg=NAV_BG, height=0)
+            ind.pack(side="bottom", fill="x")
+            btn = tk.Button(wrap, text=name, bd=0, bg=NAV_BG, fg=TH["muted"],
                             font=("Microsoft YaHei UI", 9 if _compact else 10),
-                            padx=10 if _compact else 14, pady=5 if _compact else 7,
-                            activebackground="#1e304f", activeforeground="#f0c96b",
-                            cursor="hand2", relief="flat")
-            btn.pack(side="left", fill="x", expand=True)
+                            padx=4, pady=8 if _compact else 10,
+                            activebackground=TH["hover"], activeforeground=TH["accent_hi"],
+                            cursor="hand2", relief="flat", highlightthickness=0)
+            btn.pack(side="top", fill="x", expand=True)
             btn.bind("<Button-1>", lambda e, idx=i: self.switch_tab(idx))
             self.nav_buttons.append(btn)
+            self.nav_wraps.append(wrap)
+            self.nav_inds.append(ind)
         _last = self.settings.get("last_tab", 0)
         try:
             _last = int(_last)
         except Exception:
             _last = 0
+        # v1.4.0：v1.3.8 的 10 页（查价·百科/上架/对照表/…）→ v1.4.0（百科/行情/上架/…）：只动前 3 个下标
+        if not self.settings.get("tabmap_v140"):
+            if _last == 1:
+                _last = 2
+            elif _last == 2:
+                _last = 0
+            self.settings["tabmap_v140"] = True
+            try:
+                config.save_settings(self.settings)
+            except Exception:
+                pass
         if not (0 <= _last < len(self.tab_frames)):
             _last = 0
         self.switch_tab(_last)
@@ -486,6 +524,8 @@ class App:
         # 订单成交 / 未读通知 / 目标价监控（每 2 分钟）
         self.watcher = None
         self.root.after(900, self._init_watch)
+        # 7 天官网登录保护提醒（WM 规则：7 天不登录网站订单会被隐藏）
+        self.root.after(6500, self._check_site_login_reminder)
         # 游戏进程联动在线状态（游戏运行=游戏中；退出=在线）
         self._game_prev = None
         self.root.after(4500, self._game_tick)
@@ -505,12 +545,12 @@ class App:
         lst = self.settings.get(key) or []
         if not lst:
             return
-        tk.Label(frame, text="最近：", bg="#f5f6f8", fg="#9ca3af",
+        tk.Label(frame, text="最近：", bg=TH["bg"], fg=TH["muted"],
                  font=("Microsoft YaHei UI", 8)).pack(side="left")
         for term in lst[:6]:
-            b = tk.Button(frame, text=term, bd=0, bg="#eef2f7", fg="#374151",
+            b = tk.Button(frame, text=term, bd=0, bg=TH["subtle"], fg=TH["fg2"],
                           font=("Microsoft YaHei UI", 8), padx=6, pady=1,
-                          cursor="hand2", activebackground="#cfe2ee",
+                          cursor="hand2", activebackground=TH["border"],
                           command=lambda x=term: on_click(x))
             b.pack(side="left", padx=2)
 
@@ -531,9 +571,11 @@ class App:
             self.do_refresh_orders()
         elif name == "自动跟价·监控":
             self._refresh_watch_tab()
-        elif name == "查价·百科":
+        elif name == "百科":
             if self.price_entry.get().strip():
                 self.do_price()
+        elif name == "行情":
+            self.do_market_refresh()
         else:
             self.status.set(f"{name} 无需刷新（数据实时查询）")
         return "break"
@@ -545,8 +587,11 @@ class App:
             name = self.nav_buttons[idx].cget("text")
         except Exception:
             name = ""
-        if name == "查价·百科":
-            self.price_entry.focus_set()
+        if name == "百科":
+            if getattr(self, "_ba_mode", "price") == "check":
+                self.check_list.focus_set()
+            else:
+                self.price_entry.focus_set()
         elif name == "上架":
             self.list_item.focus_set()
         elif name == "紫卡":
@@ -567,13 +612,28 @@ class App:
                 fr.pack(fill="both", expand=True)
             else:
                 fr.pack_forget()
+        _nf = 9 if getattr(self, "_compact_ui", False) else 10
         for i, btn in enumerate(self.nav_buttons):
             if i == idx:
-                btn.config(bg="#22405f", fg="#f0c96b",
-                           font=("Microsoft YaHei UI", 10, "bold"))
+                btn.config(bg=TH["bg"], fg=TH["accent_mid"],
+                           font=("Microsoft YaHei UI", _nf, "bold"),
+                           activeforeground=TH["accent_mid"], activebackground=TH["bg"])
             else:
-                btn.config(bg="#152238", fg="#b9c8dc",
-                           font=("Microsoft YaHei UI", 10))
+                btn.config(bg=TH["bg"], fg=TH["muted"],
+                           font=("Microsoft YaHei UI", _nf),
+                           activeforeground=TH["accent_hi"], activebackground=TH["hover"])
+        for i, ind in enumerate(getattr(self, "nav_inds", [])):
+            try:
+                ind.config(bg=TH["bg"])
+            except Exception:
+                pass
+        try:
+            _nm = self.nav_buttons[idx].cget("text")
+            _t, _s = (getattr(self, "_page_meta", {}) or {}).get(_nm, (_nm, ""))
+            self.page_title.set(_t)
+            self.page_sub.set(_s)
+        except Exception:
+            pass
         # 切到「我的订单」自动刷新（有登录态时）
         try:
             if (self.nav_buttons[idx].cget("text") == "我的订单"
@@ -594,23 +654,113 @@ class App:
             style.theme_use("clam")
         except Exception:
             pass
-        style.configure(".", font=("Microsoft YaHei UI", 9))
-        style.configure("TFrame", background="#f5f6f8")
-        style.configure("TLabel", background="#f5f6f8", foreground="#1f2937")
-        style.configure("TCheckbutton", background="#f5f6f8")
-        style.configure("TButton", padding=(10, 5))
-        style.configure("Accent.TButton", background="#1d6fa5", foreground="#ffffff",
-                        borderwidth=0, padding=(12, 6))
-        style.map("Accent.TButton", background=[("active", "#2585c4")],
-                  foreground=[("active", "#ffffff")])
-        style.configure("TNotebook", background="#f5f6f8", borderwidth=0)
-        style.configure("TNotebook.Tab", padding=(18, 8), font=("Microsoft YaHei UI", 9))
+        BG = TH["bg"]; CARD = TH["card"]; FG = TH["fg"]
+        SEL = TH["sel"]; SEL_FG = TH["sel_fg"]
+        MUTED = TH["muted"]; LINE = TH["border"]; ACC = TH["accent"]
+        # tk 经典控件默认色：没显式指定颜色的 Text/Listbox/Entry/Checkbutton 等也统一成当前主题
+        for pat, val in [
+            ("*Text.background", CARD), ("*Text.foreground", FG), ("*Text.insertBackground", FG),
+            ("*Text.selectBackground", SEL), ("*Text.selectForeground", SEL_FG),
+            ("*Listbox.background", CARD), ("*Listbox.foreground", FG),
+            ("*Listbox.selectBackground", SEL), ("*Listbox.selectForeground", SEL_FG),
+            ("*Entry.background", CARD), ("*Entry.foreground", FG), ("*Entry.insertBackground", FG),
+            ("*Entry.selectBackground", SEL), ("*Entry.selectForeground", SEL_FG),
+            ("*Checkbutton.background", BG), ("*Checkbutton.foreground", FG),
+            ("*Checkbutton.activebackground", BG), ("*Checkbutton.activeforeground", TH["accent_hi"]),
+            ("*Checkbutton.selectcolor", CARD),
+            ("*Radiobutton.background", BG), ("*Radiobutton.foreground", FG),
+            ("*Radiobutton.activebackground", BG), ("*Radiobutton.activeforeground", TH["accent_hi"]),
+            ("*Radiobutton.selectcolor", CARD),
+            ("*Label.background", BG), ("*Label.foreground", FG),
+            ("*Frame.background", BG), ("*Toplevel.background", BG),
+            ("*Button.background", BG), ("*Button.foreground", FG),
+            ("*Button.activebackground", TH["hover"]), ("*Button.activeforeground", TH["accent_hi"]),
+            ("*Canvas.background", BG),
+            ("*Menu.background", CARD), ("*Menu.foreground", FG),
+            ("*Menu.activeBackground", SEL), ("*Menu.activeForeground", SEL_FG),
+            ("*TCombobox*Listbox.background", CARD), ("*TCombobox*Listbox.foreground", FG),
+            ("*TCombobox*Listbox.selectBackground", SEL), ("*TCombobox*Listbox.selectForeground", SEL_FG),
+            ("*TCombobox*Listbox.font", "Microsoft YaHei UI 9"),
+        ]:
+            try:
+                self.root.option_add(pat, val)
+            except Exception:
+                pass
+        style.configure(".", font=("Microsoft YaHei UI", 9), background=BG, foreground=FG)
+        style.configure("TFrame", background=BG)
+        style.configure("TLabel", background=BG, foreground=FG)
+        style.configure("Opt.TCheckbutton", background=BG, foreground=FG,
+                        indicatorbackground=CARD, indicatorforeground=TH["accent2"],
+                        font=("Microsoft YaHei UI", 9))
+        style.map("Opt.TCheckbutton", background=[("active", BG)],
+                  foreground=[("active", TH["accent_hi"])],
+                  indicatorbackground=[("selected", TH["subtle"]), ("active", TH["card"])])
+        style.configure("TCheckbutton", background=BG, foreground=TH["fg2"],
+                        indicatorbackground=CARD, indicatorforeground=TH["accent2"])
+        style.map("TCheckbutton", background=[("active", BG)], foreground=[("active", TH["accent_hi"])],
+                  indicatorbackground=[("selected", TH["subtle"]), ("active", TH["card"])])
+        style.configure("TRadiobutton", background=BG, foreground=TH["fg2"],
+                        font=("Microsoft YaHei UI", 9),
+                        indicatorbackground=CARD, indicatorforeground=TH["accent2"])
+        style.map("TRadiobutton", background=[("active", BG)], foreground=[("active", TH["accent_hi"])],
+                  indicatorbackground=[("selected", TH["subtle"]), ("active", TH["card"])])
+        # 常规按钮：无填充（同底色）+ 细描边，主字色
+        style.configure("TButton", padding=(14, 6), font=("Microsoft YaHei UI", 9),
+                        background=BG, foreground=TH["fg2"],
+                        bordercolor=TH["btn_border"], lightcolor=TH["btn_border"], darkcolor=TH["btn_border"],
+                        relief="solid", borderwidth=1)
+        style.map("TButton",
+                  background=[("disabled", BG), ("pressed", TH["card"]), ("active", TH["hover"])],
+                  foreground=[("disabled", TH["faint"]), ("active", TH["fg"])],
+                  bordercolor=[("disabled", TH["subtle"]), ("active", TH["border_hover"])],
+                  lightcolor=[("active", TH["border_hover"])], darkcolor=[("active", TH["border_hover"])])
+        # 主按钮：无填充 —— 强调色字加粗 + 强调色细描边
+        style.configure("Accent.TButton", background=BG, foreground=ACC,
+                        borderwidth=1, bordercolor=TH["accent_border"],
+                        lightcolor=TH["accent_border"], darkcolor=TH["accent_border"],
+                        relief="solid", padding=(14, 6), font=("Microsoft YaHei UI", 9, "bold"))
+        style.map("Accent.TButton",
+                  background=[("disabled", BG), ("pressed", TH["card"]), ("active", TH["hover"])],
+                  foreground=[("disabled", TH["faint"]), ("active", TH["accent_hi"])],
+                  bordercolor=[("disabled", TH["subtle"]), ("active", TH["accent_border_hi"])],
+                  lightcolor=[("active", TH["accent_border_hi"])], darkcolor=[("active", TH["accent_border_hi"])])
+        style.configure("TNotebook", background=BG, borderwidth=0)
+        style.configure("TNotebook.Tab", padding=(18, 8), font=("Microsoft YaHei UI", 9),
+                        background=BG, foreground=MUTED)
         style.map("TNotebook.Tab",
-                  background=[("selected", "#ffffff")],
-                  foreground=[("selected", "#1d6fa5")],
+                  background=[("selected", BG)],
+                  foreground=[("selected", TH["accent_mid"])],
                   expand=[("selected", (0, 0, 0, 0))])
-        style.configure("TEntry", padding=4)
-        style.configure("TCombobox", padding=4)
+        style.configure("TEntry", padding=5, fieldbackground=CARD, foreground=FG,
+                        bordercolor=LINE, lightcolor=BG, darkcolor=CARD,
+                        insertcolor=FG)
+        style.map("TEntry",
+                  fieldbackground=[("disabled", TH["field_disabled"])],
+                  foreground=[("disabled", TH["faint"])],
+                  bordercolor=[("focus", TH["accent_border"])])
+        style.configure("TCombobox", padding=5, fieldbackground=CARD, foreground=FG,
+                        background=CARD, arrowcolor=TH["muted2"],
+                        bordercolor=LINE, lightcolor=BG, darkcolor=CARD,
+                        selectbackground=SEL, selectforeground=SEL_FG, insertcolor=FG)
+        style.map("TCombobox",
+                  fieldbackground=[("readonly", CARD), ("disabled", TH["field_disabled"])],
+                  foreground=[("readonly", FG), ("disabled", TH["faint"])],
+                  background=[("active", TH["subtle"]), ("readonly", CARD), ("pressed", TH["subtle"])],
+                  arrowcolor=[("active", TH["accent_hi"]), ("pressed", TH["accent_hi"])],
+                  selectbackground=[("readonly", SEL)],
+                  selectforeground=[("readonly", SEL_FG)],
+                  bordercolor=[("focus", TH["accent_border"])])
+        style.configure("TSeparator", background=TH["subtle"])
+        # 滚动条
+        for sname in ("Vertical.TScrollbar", "Horizontal.TScrollbar"):
+            try:
+                style.configure(sname, background=TH["line"], troughcolor=BG,
+                                bordercolor=BG, arrowcolor=TH["muted"],
+                                lightcolor=TH["border"], darkcolor=TH["line"])
+                style.map(sname, background=[("active", TH["border"]), ("pressed", TH["border3"])],
+                          arrowcolor=[("active", TH["accent_hi"])])
+            except Exception:
+                pass
 
     def _on_mousewheel(self, event):
         """全局鼠标滚轮：指针在哪个滚动区（Canvas）上就滚哪个；Text/Listbox/下拉框保持原生行为"""
@@ -1032,14 +1182,14 @@ class App:
         win = tk.Toplevel(self.root)
         win.title("赞助 WF-Assistant")
         win.geometry("640x610")
-        win.configure(bg="#f5f6f8")
+        win.configure(bg=TH["bg"])
         win.attributes("-topmost", True)
-        tk.Label(win, text="♥ 赞助 WF-Assistant", bg="#f5f6f8", fg="#1f2937",
+        tk.Label(win, text="♥ 赞助 WF-Assistant", bg=TH["bg"], fg=TH["fg"],
                  font=("Microsoft YaHei UI", 15, "bold")).pack(pady=(14, 2))
         tk.Label(win, text="完全免费开源 · 赞助纯属自愿，不影响任何功能",
-                 bg="#f5f6f8", fg="#6b7280", font=("Microsoft YaHei UI", 9)).pack()
+                 bg=TH["bg"], fg=TH["muted2"], font=("Microsoft YaHei UI", 9)).pack()
         # 徽章
-        row = tk.Frame(win, bg="#f5f6f8")
+        row = tk.Frame(win, bg=TH["bg"])
         row.pack(pady=8)
         self._sponsor_imgs = []
         for name, label in [("bronze", "铜牌"), ("silver", "银徽章"),
@@ -1048,45 +1198,45 @@ class App:
                 im = _I.open(resource_path("docs/badge_%s.png" % name)).resize((64, 64), _I.LANCZOS)
                 ph = ImageTk.PhotoImage(im)
                 self._sponsor_imgs.append(ph)
-                col = tk.Frame(row, bg="#f5f6f8")
+                col = tk.Frame(row, bg=TH["bg"])
                 col.pack(side="left", padx=7)
-                tk.Label(col, image=ph, bg="#f5f6f8").pack()
-                tk.Label(col, text=label, bg="#f5f6f8", fg="#374151",
+                tk.Label(col, image=ph, bg=TH["bg"]).pack()
+                tk.Label(col, text=label, bg=TH["bg"], fg=TH["fg2"],
                          font=("Microsoft YaHei UI", 9)).pack()
             except Exception:
                 pass
         # 收款码
-        qr_row = tk.Frame(win, bg="#f5f6f8")
+        qr_row = tk.Frame(win, bg=TH["bg"])
         qr_row.pack(pady=6)
         self._qr_imgs = []
-        for path, label, color in [("docs/qr_wechat.png", "微信支付", "#16a34a"),
-                                   ("docs/qr_alipay.png", "支付宝", "#1d6fa5")]:
+        for path, label, color in [("docs/qr_wechat.png", "微信支付", TH["ok"]),
+                                   ("docs/qr_alipay.png", "支付宝", TH["accent_soft"])]:
             try:
                 im = _I.open(resource_path(path)).resize((210, 210), _I.LANCZOS)
                 ph = ImageTk.PhotoImage(im)
                 self._qr_imgs.append(ph)
-                col = tk.Frame(qr_row, bg="#f5f6f8")
+                col = tk.Frame(qr_row, bg=TH["bg"])
                 col.pack(side="left", padx=10)
-                tk.Label(col, image=ph, bg="#ffffff", bd=1, relief="solid").pack()
-                tk.Label(col, text=label, bg="#f5f6f8", fg=color,
+                tk.Label(col, image=ph, bg=TH["card"], bd=1, relief="solid").pack()
+                tk.Label(col, text=label, bg=TH["bg"], fg=color,
                          font=("Microsoft YaHei UI", 10, "bold")).pack(pady=(3, 0))
             except Exception:
                 pass
         # 赞助榜（滚动播放）
-        board = tk.Frame(win, bg="#ffffff", highlightthickness=1, highlightbackground="#e5e7eb")
+        board = tk.Frame(win, bg=TH["card"], highlightthickness=1, highlightbackground=TH["border2"])
         board.pack(fill="x", padx=46, pady=(10, 0))
-        tk.Label(board, text="🏆  赞助榜", bg="#ffffff", fg="#1f2937",
+        tk.Label(board, text="🏆  赞助榜", bg=TH["card"], fg=TH["fg"],
                  font=("Microsoft YaHei UI", 10, "bold")).pack(anchor="w", padx=14, pady=(8, 2))
         TIER_LABEL = {"bronze": "铜牌", "silver": "银徽章", "gold": "金徽章", "diamond": "钻石徽章"}
         sponsors = self._load_sponsors()
         self.board_text = tk.Text(board, height=4, bd=0, highlightthickness=0,
-                                  bg="#ffffff", fg="#374151", wrap="none",
+                                  bg=TH["card"], fg=TH["fg2"], wrap="none",
                                   font=("Microsoft YaHei UI", 9), cursor="arrow")
         self.board_text.pack(fill="x", padx=14, pady=(0, 8))
-        self.board_text.tag_configure("name", foreground="#1f2937")
-        self.board_text.tag_configure("tier", foreground="#f59e0b",
+        self.board_text.tag_configure("name", foreground=TH["fg"])
+        self.board_text.tag_configure("tier", foreground=TH["warn"],
                                       font=("Microsoft YaHei UI", 8, "bold"))
-        self.board_text.tag_configure("date", foreground="#d1d5db",
+        self.board_text.tag_configure("date", foreground=TH["fg3"],
                                       font=("Microsoft YaHei UI", 8))
         if sponsors:
             for s in sponsors:
@@ -1106,7 +1256,7 @@ class App:
             self._board_scroll_on = True
             self._board_scroll()
         # 按钮
-        btns = tk.Frame(win, bg="#f5f6f8")
+        btns = tk.Frame(win, bg=TH["bg"])
         btns.pack(pady=10)
         ttk.Button(btns, text="打开赞助页面", style="Accent.TButton",
                    command=lambda: webbrowser.open(
@@ -1136,32 +1286,33 @@ class App:
         win = tk.Toplevel(self.root)
         win.title("分享 WF-Assistant")
         win.geometry("430x520")
-        win.configure(bg="#f5f6f8")
+        win.configure(bg=TH["bg"])
         win.attributes("-topmost", True)
-        tk.Label(win, text="分享给朋友 / 加入交流群", bg="#f5f6f8", fg="#1f2937",
+        tk.Label(win, text="分享给朋友 / 加入交流群", bg=TH["bg"], fg=TH["fg"],
                  font=("Microsoft YaHei UI", 14, "bold")).pack(pady=(16, 4))
         tk.Label(win, text="工具完全免费，欢迎推荐给一起玩 Warframe 的朋友",
-                 bg="#f5f6f8", fg="#6b7280", font=("Microsoft YaHei UI", 9)).pack()
+                 bg=TH["bg"], fg=TH["muted2"], font=("Microsoft YaHei UI", 9)).pack()
         try:
             from PIL import Image as _I
             im = _I.open(resource_path("docs/qr_qq.png")).resize((230, 230), _I.LANCZOS)
             ph = ImageTk.PhotoImage(im)
             self._share_img = ph
-            tk.Label(win, image=ph, bg="#ffffff", bd=1, relief="solid").pack(pady=12)
+            tk.Label(win, image=ph, bg=TH["card"], bd=1, relief="solid").pack(pady=12)
         except Exception:
             pass
-        tk.Label(win, text="Warframe地球总部 · 群号 787161011", bg="#f5f6f8",
-                 fg="#1f2937", font=("Microsoft YaHei UI", 11, "bold")).pack()
+        tk.Label(win, text="Warframe地球总部 · 群号 787161011", bg=TH["bg"],
+                 fg=TH["fg"], font=("Microsoft YaHei UI", 11, "bold")).pack()
         tk.Label(win, text="扫码加群，新版发布 / 问题反馈 / 组队交易",
-                 bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 9)).pack(pady=(3, 4))
-        tk.Label(win, text="官方唯一发布渠道：GitHub Releases", bg="#f5f6f8",
-                 fg="#dc2626", font=("Microsoft YaHei UI", 8)).pack(pady=(0, 2))
+                 bg=TH["bg"], fg=TH["muted"], font=("Microsoft YaHei UI", 9)).pack(pady=(3, 4))
+        tk.Label(win, text="官方唯一发布渠道：GitHub Releases", bg=TH["bg"],
+                 fg=TH["danger"], font=("Microsoft YaHei UI", 8)).pack(pady=(0, 2))
         tk.Label(win, text=f"© 2026 {getattr(config, 'AUTHOR', '')} · github.com/{getattr(config, 'REPO', '')}",
-                 bg="#f5f6f8", fg="#9ca3af",
+                 bg=TH["bg"], fg=TH["muted"],
                  font=("Microsoft YaHei UI", 8)).pack(pady=(0, 8))
-        tk.Button(win, text="复制群号", bd=0, bg="#1d6fa5", fg="#ffffff",
+        tk.Button(win, text="复制群号", bd=0, bg=TH["bg"], fg=TH["accent"],
+                  activebackground=TH["hover"], activeforeground=TH["accent_hi"],
                   font=("Microsoft YaHei UI", 10), padx=18, pady=6, cursor="hand2",
-                  command=lambda: self._copy("787161011")).pack()
+                  highlightthickness=0, command=lambda: self._copy("787161011")).pack()
         ttk.Button(win, text="关闭", command=win.destroy).pack(pady=10)
 
     def _combo_done(self, e):
@@ -1267,20 +1418,20 @@ class App:
         win = tk.Toplevel(self.root)
         win.title("使用提示")
         win.geometry("560x700")
-        win.configure(bg="#f5f6f8")
+        win.configure(bg=TH["bg"])
         win.transient(self.root)
         win.attributes("-topmost", True)
         lines = [
             ("快捷键", ""),
             ("Ctrl+F", "聚焦当前页面的搜索框"),
-            ("F5", "刷新当前页面（赏金/世界状态/商人/订单/查价·百科/自动跟价·监控）"),
+            ("F5", "刷新当前页面（赏金/世界状态/商人/订单/百科/自动跟价·监控）"),
             ("Ctrl + = / - / 0", "界面放大 / 缩小 / 恢复 100%（80%~150%；保存后自动重启生效，也可在 ⚙ 设置里选）"),
             ("Enter", "确认搜索 / 选中联想候选"),
             ("↑ ↓", "在联想候选中上下选择"),
             ("Esc", "关闭联想 / 清空搜索框"),
             ("", ""),
             ("使用提示", ""),
-            ("查价·百科", "输入物品名 → 回车：能交易的显示价格+获取方式；不能交易的只显示获取方式"),
+            ("百科", "顶部两个子页：🔍 查价·百科（输入物品名 → 回车：能交易的显示价格+获取方式；不能交易的只显示获取方式）｜ 📋 对照表（粘贴物品清单 → 截图 → 自动标出已入库/未入库）——原来单独一页的「对照表」并进来了，少一个页面"),
             ("等级", "查价结果里点「0/1/…/满级/全部」切换该等级价格（默认 0 级）"),
             ("上架", "手动上架 / 截图批量上架 两个子页在顶部切换；手动上架右上角可切换「出售 / 求购」"),
             ("求购", "交易选「求购」→ 填想收的价格和数量 → 发布求购；参考区显示当前最高收价并建议 +1"),
@@ -1288,17 +1439,20 @@ class App:
             ("赏金", "点顶部世界按钮切换。每张卡片统一结构：**任务类型 + 当前轮次奖励 + 「📋 查看所有轮次奖励」按钮**（点一下只展开这一条赏金的所有轮次：A 轮 / B 轮 / C 轮分区显示，当前轮次标「← 当前轮次」；再点收起；固定奖励池的赏金按钮为「查看所有奖励」）。**每个赏金卡片开头都注明任务类型**：扎里曼（歼灭/移动防御/虚空覆涌/虚空洪流/虚空决战）、解剖圣所（歼灭/元素转换/刺杀/镜像防御/中断/生存）、霍瓦尼亚（歼灭/地狱净化/传承种收割/舞台防御/刺杀）；希图斯/福尔图娜/魔胎之境是开放地形赏金 → 标该赏金自己的类型：地球（刺杀/破坏补给/救援/回收/寻找储藏舱/解放营地）、金星（挖掘/防御/刺杀/回收神器/资源保护/歼灭）、火卫二（钥匙部件/区域防御/无尽净化/生存/挖掘/隔离库赏金）；熔城按枢纽列任务类型。每张卡片还有等级/轮次/段位要求/无尽/经验；奖励按阶段分组，颜色=稀有度，% = 该阶段内掉率（每阶段合计 100%），期望次数 ≈ 100 ÷ 概率；轮换倒计时实时"),
             ("商人", "两列排版：第一行 = 信条武器轮换（Ergo Glast，中继站）/ 终幕武器轮换（埃莉诺，霍瓦尼亚）——武器 + 元素 + 加成% + 兑换货币，可「↻ 刷新轮换」；其后是 泰辛 / 言录使 / 瓦奇娅 / Darvo / 虚空商人；点「更新数据」同步最新官方中文名（需能访问 GitHub）"),
             ("最近", "搜索框下会显示最近查过的词，点一下直接再查"),
-            ("对照表", "粘贴物品清单 → 截图 → 自动标出已入库/未入库"),
-            ("遗物查询", "在查价·百科页：输入部件名查遗物，输入遗物名查掉落地点和兑换途径"),
+            ("遗物查询", "在百科页（查价子页）：输入部件名查遗物，输入遗物名查掉落地点和兑换途径"),
             ("玄骸搜索", "玄骸（赤毒）/ 姐妹（信条）玩家拍卖：按价格或元素%排序、元素筛选、只看幻纹；信条/终幕武器的轮换兑换已移到「商人」页最上面两张卡片（每 4 天 0 点 UTC 换）"),
             ("俗称", "支持玩家外号：刀哥/诺娃/咖喱/摸尸/蛆甲…"),
             ("登录（账号密码）", "点右上角「登录 / 刷新令牌」→ 弹窗里直接输入 warframe.market 账号（邮箱或用户名）+ 密码 → 点「登录」即可（走官方接口 api.warframe.market/v1/auth/signin，不用开浏览器）；勾「记住账号密码」→ 密码用 Windows 本机加密（DPAPI）保存，下次启动 / 令牌过期自动登录；也可以点「用浏览器登录（备用）」走老办法（浏览器登录后关闭浏览器窗口自动读令牌）；「退出登录」清除本机令牌和账号密码"),
+            ("🎨 主题配色", "⚙ 设置 → 主题配色：4 套暗色主题 —— 暖棕·琥珀（默认）/ 深空·钴蓝 / 赤毒·绯红 / 翡翠·青绿；选好点「保存」→ 会问你是否自动重启 → 重启后生效（选择会记住）"),
+            ("📊 行情 · 排行", "新页面：热销排行（候选物品近 48 小时成交量）/ 24h 涨幅·跌幅 Top / 近 4 小时新挂单 Top / 我的销售排行（本地成交记录）；点物品名看 90 天走势；数据缓存 20 分钟，可点「刷新行情」"),
+            ("💬 交易话术", "顶栏「💬 话术」：填对方游戏名 → 一键复制官方格式 /w 玩家名 …（带 warframe.market 标识）的常用回复：还在吗 / 能便宜点吗 / 现在交易 / 稍等 / 不在游戏 / 已卖掉 / 交易完成（英文给国外买家）"),
+            ("🔐 官网登录保护", "WM 规则：连续 7 天未登录 warframe.market 网站，订单会被隐藏（软件是 API 令牌，不算网站登录）。⚙ 设置 → 官网登录保护 → 每周点一次「打开官网登录（重置计时）」；距上次超过 5.5 天会托盘提醒"),
             ("在线状态", "保持软件开着就会一直保持「游戏中」；关掉软件网页变离线"),
             ("托盘", "点 × 默认最小化到托盘（后台保持在线 + 自动跟价）；右键托盘图标：显示/在线状态/自动跟价/退出"),
             ("提醒", "订单被买走、WM 有未读私聊/通知 → 托盘气泡 + 提示音（设置里可关）"),
             ("设置", "右上角 ⚙：托盘常驻 / 开机自启 / 提醒开关 / 提示音"),
             ("查价历史", "同一物品查过 2 次以上 → 底部显示「近 7 天最低/均价」，判断是不是好价"),
-            ("跟价·监控（合并页）", "「自动跟价」和「监控」合为一页（11→10 个页面）：上面是自动跟价（改价间隔 / 求购也跟 / 开启·停止 / 状态）；下面是目标价提醒（在「查价·百科」点「☆ 加监控」，达标 → 托盘气泡+提示音）和自动记录的成交/下架（可导出 CSV）；F5 刷新监控；托盘菜单「跟价·监控页」直达"),
+            ("跟价·监控（合并页）", "「自动跟价」和「监控」合为一页（现在 9 个页面）：上面是自动跟价（改价间隔 / 求购也跟 / 开启·停止 / 状态）；下面是目标价提醒（在「百科」点「☆ 加监控」，达标 → 托盘气泡+提示音）和自动记录的成交/下架（可导出 CSV）；F5 刷新监控；托盘菜单「跟价·监控页」直达"),
             ("套装比价", "查 Prime/武器整套 → 点「拆卖比价」看各部件最低价合计 vs 整套；查部件 → 点「看所属套装比价」"),
             ("批量操作", "我的订单：行首勾选 → 全选 / 删除所选 / 标记所选已完成（批量删单有确认）；可导出 CSV 记账"),
             ("求购跟价", "「自动跟价·监控」页可勾选「求购单也自动跟价」（跟到最高收价 +1）；跟价间隔最小 2 分钟 + 随机抖动"),
@@ -1320,24 +1474,24 @@ class App:
             ("合规", "API ≤3 次/秒、拍卖 ≤10 次/分钟、429 自动退避、UA 标识；不读写游戏内存、不模拟键鼠（只截图识别）"),
             ("日志", "出问题看日志：%LOCALAPPDATA%\\WF助手\\app.log（地址栏粘贴可打开）"),
         ]
-        tk.Label(win, text="使用提示与快捷键", bg="#f5f6f8", fg="#1f2937",
+        tk.Label(win, text="使用提示与快捷键", bg=TH["bg"], fg=TH["fg"],
                  font=("Microsoft YaHei UI", 12, "bold")).pack(pady=(10, 6))
-        body = tk.Frame(win, bg="#f5f6f8")
+        body = tk.Frame(win, bg=TH["bg"])
         body.pack(fill="both", expand=True, padx=16)
         for k, v in lines:
             if not k and not v:
-                tk.Frame(body, height=6, bg="#f5f6f8").pack()
+                tk.Frame(body, height=6, bg=TH["bg"]).pack()
                 continue
-            row = tk.Frame(body, bg="#f5f6f8")
+            row = tk.Frame(body, bg=TH["bg"])
             row.pack(fill="x", pady=1)
             if v:
-                tk.Label(row, text=k, bg="#f5f6f8", fg="#1d6fa5", width=8, anchor="w",
+                tk.Label(row, text=k, bg=TH["bg"], fg=TH["accent_soft"], width=8, anchor="w",
                          font=("Microsoft YaHei UI", 9, "bold")).pack(side="left")
-                tk.Label(row, text=v, bg="#f5f6f8", fg="#374151", anchor="w",
+                tk.Label(row, text=v, bg=TH["bg"], fg=TH["fg2"], anchor="w",
                          justify="left", wraplength=370,
                          font=("Microsoft YaHei UI", 9)).pack(side="left")
             else:
-                tk.Label(row, text=k, bg="#f5f6f8", fg="#6b7280",
+                tk.Label(row, text=k, bg=TH["bg"], fg=TH["muted2"],
                          font=("Microsoft YaHei UI", 9, "bold")).pack(side="left")
         ttk.Button(win, text="知道了", command=win.destroy).pack(pady=10)
 
@@ -1911,11 +2065,11 @@ class App:
             for w in inner.winfo_children():
                 w.destroy()
             wl = self.settings.get("watchlist") or []
-            tk.Label(inner, text="🎯 目标价提醒", bg="#f5f6f8", fg="#1f2937",
+            tk.Label(inner, text="🎯 目标价提醒", bg=TH["bg"], fg=TH["fg"],
                      font=("Microsoft YaHei UI", 10, "bold")).pack(anchor="w", pady=(2, 2))
             if not wl:
-                tk.Label(inner, text="还没有监控。去「查价·百科」搜一个物品 → 点「☆ 加监控」",
-                         bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 9)).pack(anchor="w", pady=(0, 6))
+                tk.Label(inner, text="还没有监控。去「百科」搜一个物品 → 点「☆ 加监控」",
+                         bg=TH["bg"], fg=TH["muted"], font=("Microsoft YaHei UI", 9)).pack(anchor="w", pady=(0, 6))
             else:
                 for idx, e in enumerate(wl):
                     row = ttk.Frame(inner); row.pack(fill="x", pady=1)
@@ -1923,12 +2077,12 @@ class App:
                     sub = api.subtype_zh(e.get("subtype")) if e.get("subtype") else ""
                     rr = e.get("rank")
                     extra = f"（{sub}）" if sub else (f"（{int(rr)} 级）" if rr is not None else "")
-                    tk.Label(row, text=f"{e.get('name') or e.get('slug')}{extra}", bg="#f5f6f8", fg="#1f2937",
+                    tk.Label(row, text=f"{e.get('name') or e.get('slug')}{extra}", bg=TH["bg"], fg=TH["fg"],
                              anchor="w", font=("Microsoft YaHei UI", 9)).grid(row=0, column=0, sticky="w")
                     is_buy = e.get("mode") == "buy"
-                    tk.Label(row, text=("想买 ≤" if is_buy else "想卖 ≥"), bg="#f5f6f8", fg="#374151",
+                    tk.Label(row, text=("想买 ≤" if is_buy else "想卖 ≥"), bg=TH["bg"], fg=TH["fg2"],
                              font=("Microsoft YaHei UI", 9), width=6, anchor="w").grid(row=0, column=1, sticky="w")
-                    tk.Label(row, text=f"{e.get('target')}p", bg="#f5f6f8", fg="#1f2937",
+                    tk.Label(row, text=f"{e.get('target')}p", bg=TH["bg"], fg=TH["fg"],
                              font=("Microsoft YaHei UI", 9, "bold"), width=6, anchor="w").grid(row=0, column=2, sticky="w")
                     cur = e.get("last")
                     hit = False
@@ -1937,27 +2091,27 @@ class App:
                                                     or ((not is_buy) and int(cur) >= int(e.get("target") or 0))))
                     except Exception:
                         hit = False
-                    tk.Label(row, text=(f"当前 {cur}p" if cur is not None else "当前 —"), bg="#f5f6f8",
-                             fg="#16a34a" if hit else "#1f2937", width=11, anchor="w",
+                    tk.Label(row, text=(f"当前 {cur}p" if cur is not None else "当前 —"), bg=TH["bg"],
+                             fg=TH["ok"] if hit else TH["fg"], width=11, anchor="w",
                              font=("Microsoft YaHei UI", 9)).grid(row=0, column=3, sticky="w")
                     tk.Label(row, text=("✅ 已达标" if hit else ("等待中" if cur is not None else "未查")),
-                             bg="#f5f6f8", fg="#16a34a" if hit else "#9ca3af", width=8, anchor="w",
+                             bg=TH["bg"], fg=TH["ok"] if hit else TH["muted"], width=8, anchor="w",
                              font=("Microsoft YaHei UI", 9)).grid(row=0, column=4, sticky="w")
                     ttk.Button(row, text="删除", width=5, command=lambda i=idx: self._watch_del(i)).grid(
                         row=0, column=5, padx=4)
             # 成交记录
-            tk.Label(inner, text="🧾 最近成交 / 下架记录（订单从「我的订单」消失时自动记录）", bg="#f5f6f8",
-                     fg="#1f2937", font=("Microsoft YaHei UI", 10, "bold")).pack(anchor="w", pady=(12, 2))
+            tk.Label(inner, text="🧾 最近成交 / 下架记录（订单从「我的订单」消失时自动记录）", bg=TH["bg"],
+                     fg=TH["fg"], font=("Microsoft YaHei UI", 10, "bold")).pack(anchor="w", pady=(12, 2))
             try:
                 st = history.today_stats()
                 tk.Label(inner, text=f"今日：{st['n']} 单 ｜ 出售 {st['sell_n']} 单（{st['sell_total']}p）｜ 合计 {st['total']}p",
-                         bg="#f5f6f8", fg="#374151", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+                         bg=TH["bg"], fg=TH["fg2"], font=("Microsoft YaHei UI", 9)).pack(anchor="w")
             except Exception:
                 pass
             trades = history.list_trades(40)
             if not trades:
-                tk.Label(inner, text="暂无记录（订单被买走 / 在网页下架后会自动出现在这里）", bg="#f5f6f8",
-                         fg="#9ca3af", font=("Microsoft YaHei UI", 9)).pack(anchor="w", pady=(2, 4))
+                tk.Label(inner, text="暂无记录（订单被买走 / 在网页下架后会自动出现在这里）", bg=TH["bg"],
+                         fg=TH["muted"], font=("Microsoft YaHei UI", 9)).pack(anchor="w", pady=(2, 4))
             else:
                 for tr in trades:
                     row = ttk.Frame(inner); row.pack(fill="x", pady=0)
@@ -1968,13 +2122,13 @@ class App:
                     extra = f"（{sub}）" if sub else (f"（{int(rr)} 级）" if rr is not None else "")
                     qty = int(tr.get("qty") or 1)
                     amt = int(tr.get("price") or 0) * qty
-                    tk.Label(row, text=ts, bg="#f5f6f8", fg="#6b7280",
+                    tk.Label(row, text=ts, bg=TH["bg"], fg=TH["muted2"],
                              font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(0, 8))
-                    tk.Label(row, text=kind, bg="#f5f6f8", fg="#374151",
+                    tk.Label(row, text=kind, bg=TH["bg"], fg=TH["fg2"],
                              font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(0, 6))
-                    tk.Label(row, text=f"{tr.get('name')}{extra}", bg="#f5f6f8", fg="#1f2937",
+                    tk.Label(row, text=f"{tr.get('name')}{extra}", bg=TH["bg"], fg=TH["fg"],
                              font=("Microsoft YaHei UI", 9)).pack(side="left")
-                    tk.Label(row, text=f"  {tr.get('price')}p ×{qty} = {amt}p", bg="#f5f6f8", fg="#16a34a",
+                    tk.Label(row, text=f"  {tr.get('price')}p ×{qty} = {amt}p", bg=TH["bg"], fg=TH["ok"],
                              font=("Microsoft YaHei UI", 9)).pack(side="left")
                 ttk.Button(inner, text="清空成交记录", command=self._clear_trades).pack(anchor="w", pady=(6, 4))
             try:
@@ -2057,7 +2211,7 @@ class App:
     def _watch_add_current(self):
         info = getattr(self, "_last_price_info", None)
         if not info or not info.get("slug"):
-            messagebox.showinfo("加监控", "先在「查价·百科」查一个能交易的物品（有卖单/求购单的），再点「☆ 加监控」。",
+            messagebox.showinfo("加监控", "先在「百科」查一个能交易的物品（有卖单/求购单的），再点「☆ 加监控」。",
                                 parent=self.root)
             return
         disp = info.get("disp") or info.get("slug")
@@ -2067,21 +2221,21 @@ class App:
         win = tk.Toplevel(self.root)
         win.title("加监控 · 目标价提醒")
         win.geometry("450x300")
-        win.configure(bg="#f5f6f8")
+        win.configure(bg=TH["bg"])
         win.transient(self.root)
         win.attributes("-topmost", True)
-        tk.Label(win, text=f"{disp}{rtxt}", bg="#f5f6f8", fg="#1f2937",
+        tk.Label(win, text=f"{disp}{rtxt}", bg=TH["bg"], fg=TH["fg"],
                  font=("Microsoft YaHei UI", 11, "bold")).pack(pady=(12, 4))
         tk.Label(win, text=f"当前最低卖价：{mn if mn is not None else '—'}p ｜ 当前最高收价：{mb if mb is not None else '—'}p",
-                 bg="#f5f6f8", fg="#6b7280", font=("Microsoft YaHei UI", 9)).pack()
+                 bg=TH["bg"], fg=TH["muted2"], font=("Microsoft YaHei UI", 9)).pack()
         mode = tk.StringVar(value="buy")
-        body = tk.Frame(win, bg="#f5f6f8")
+        body = tk.Frame(win, bg=TH["bg"])
         body.pack(pady=10)
         ttk.Radiobutton(body, text="想买：最低卖价 ≤ 目标价时提醒", variable=mode, value="buy").pack(anchor="w")
         ttk.Radiobutton(body, text="想卖：最低卖价 ≥ 目标价时提醒", variable=mode, value="sell").pack(anchor="w")
-        trow = tk.Frame(win, bg="#f5f6f8")
+        trow = tk.Frame(win, bg=TH["bg"])
         trow.pack(pady=6)
-        tk.Label(trow, text="目标价（p）：", bg="#f5f6f8", fg="#374151",
+        tk.Label(trow, text="目标价（p）：", bg=TH["bg"], fg=TH["fg2"],
                  font=("Microsoft YaHei UI", 9)).pack(side="left")
         default_t = max(1, int(mn) - 1) if mn else 1
         tv = tk.StringVar(value=str(default_t))
@@ -2119,7 +2273,7 @@ class App:
             config.log.info(f"加监控 {e['slug']} {e['mode']} {target}p")
             win.destroy()
             self._refresh_watch_tab_if_visible()
-        btns = tk.Frame(win, bg="#f5f6f8")
+        btns = tk.Frame(win, bg=TH["bg"])
         btns.pack(pady=10)
         ttk.Button(btns, text="确定", command=save, style="Accent.TButton").pack(side="left", padx=6)
         ttk.Button(btns, text="取消", command=win.destroy).pack(side="left", padx=6)
@@ -2197,38 +2351,38 @@ class App:
         win = tk.Toplevel(self.root)
         win.title(f"拆卖比价 · {set_disp}")
         win.geometry("580x440")
-        win.configure(bg="#f5f6f8")
+        win.configure(bg=TH["bg"])
         win.transient(self.root)
         win.attributes("-topmost", True)
-        tk.Label(win, text=f"{set_disp}（整套 vs 拆部件）", bg="#f5f6f8", fg="#1f2937",
+        tk.Label(win, text=f"{set_disp}（整套 vs 拆部件）", bg=TH["bg"], fg=TH["fg"],
                  font=("Microsoft YaHei UI", 12, "bold")).pack(pady=(12, 2))
         smin, savg, sn = set_info.get("min_sell"), set_info.get("avg_sell"), set_info.get("n_sell", 0)
         tk.Label(win, text=f"整套：最低 {smin if smin is not None else '—'}p ｜ 均价 {savg if savg is not None else '—'}p ｜ 在售 {sn}",
-                 bg="#f5f6f8", fg="#374151", font=("Microsoft YaHei UI", 9)).pack()
-        body = tk.Frame(win, bg="#f5f6f8")
+                 bg=TH["bg"], fg=TH["fg2"], font=("Microsoft YaHei UI", 9)).pack()
+        body = tk.Frame(win, bg=TH["bg"])
         body.pack(fill="both", expand=True, padx=16, pady=8)
-        hdr = tk.Frame(body, bg="#f5f6f8")
+        hdr = tk.Frame(body, bg=TH["bg"])
         hdr.pack(fill="x")
         for tt, wd in (("部件", 26), ("最低", 9), ("均价", 9), ("在售", 6)):
-            tk.Label(hdr, text=tt, bg="#f5f6f8", fg="#6b7280", width=wd, anchor="w",
+            tk.Label(hdr, text=tt, bg=TH["bg"], fg=TH["muted2"], width=wd, anchor="w",
                      font=("Microsoft YaHei UI", 9)).pack(side="left")
         total = 0
         missing = 0
         for r in rows:
-            row = tk.Frame(body, bg="#f5f6f8")
+            row = tk.Frame(body, bg=TH["bg"])
             row.pack(fill="x", pady=1)
             nm = r.get("name") or r.get("slug") or "?"
             if len(nm) > 15:
                 nm = nm[:14] + "…"
-            tk.Label(row, text=nm, bg="#f5f6f8", fg="#1f2937", width=26, anchor="w",
+            tk.Label(row, text=nm, bg=TH["bg"], fg=TH["fg"], width=26, anchor="w",
                      font=("Microsoft YaHei UI", 9)).pack(side="left")
             mn = r.get("min")
-            tk.Label(row, text=(f"{mn}p" if mn is not None else "无卖单"), bg="#f5f6f8",
-                     fg="#1f2937" if mn is not None else "#9ca3af", width=9, anchor="w",
+            tk.Label(row, text=(f"{mn}p" if mn is not None else "无卖单"), bg=TH["bg"],
+                     fg=TH["fg"] if mn is not None else TH["muted"], width=9, anchor="w",
                      font=("Microsoft YaHei UI", 9)).pack(side="left")
-            tk.Label(row, text=(f"{r.get('avg')}p" if r.get("avg") is not None else "—"), bg="#f5f6f8",
-                     fg="#374151", width=9, anchor="w", font=("Microsoft YaHei UI", 9)).pack(side="left")
-            tk.Label(row, text=str(r.get("n", 0)), bg="#f5f6f8", fg="#374151", width=6, anchor="w",
+            tk.Label(row, text=(f"{r.get('avg')}p" if r.get("avg") is not None else "—"), bg=TH["bg"],
+                     fg=TH["fg2"], width=9, anchor="w", font=("Microsoft YaHei UI", 9)).pack(side="left")
+            tk.Label(row, text=str(r.get("n", 0)), bg=TH["bg"], fg=TH["fg2"], width=6, anchor="w",
                      font=("Microsoft YaHei UI", 9)).pack(side="left")
             if mn is not None:
                 total += int(mn)
@@ -2251,7 +2405,7 @@ class App:
             if len(rows) > 1:
                 lines.append(f"整套 = {len(rows)} 个部件蓝图；拆卖要交易 {len(rows)} 次，整套 1 次")
             for i, ln in enumerate(lines):
-                tk.Label(win, text=ln, bg="#f5f6f8", fg="#1f2937" if i == 0 else "#374151",
+                tk.Label(win, text=ln, bg=TH["bg"], fg=TH["fg"] if i == 0 else TH["fg2"],
                          font=("Microsoft YaHei UI", 9, "bold") if i == 0 else ("Microsoft YaHei UI", 9),
                          wraplength=520, justify="left").pack(anchor="w", padx=16, pady=(2, 0))
         except Exception:
@@ -2420,7 +2574,7 @@ class App:
         """保存设置后自动重启（等旧进程退出再启动，避免单实例互斥拦截）"""
         try:
             if not getattr(sys, "frozen", False):
-                messagebox.showinfo("界面缩放", "已保存。当前是源码模式，请手动关闭后重新打开才会生效。",
+                messagebox.showinfo("界面设置", "已保存。当前是源码模式，请手动关闭后重新打开才会生效。",
                                     parent=self.root)
                 return
             exe = sys.executable
@@ -2434,44 +2588,144 @@ class App:
                 flags |= getattr(subprocess, nm, 0)
             subprocess.Popen(["cmd", "/c", bat], creationflags=flags, close_fds=True,
                              cwd=os.environ.get("TEMP", "."))
-            self.status.set("正在以新界面缩放重新打开…")
+            self.status.set("正在按新界面设置重新打开…")
             self.root.after(300, self._quit_app)
         except Exception as e:
-            messagebox.showwarning("界面缩放", f"自动重启失败（{str(e)[:50]}），请手动关闭后重新打开。",
+            messagebox.showwarning("界面设置", f"自动重启失败（{str(e)[:50]}），请手动关闭后重新打开。",
                                    parent=self.root)
 
-    def show_settings(self):
+    def show_quick_replies(self):
+        """交易话术 · 快捷回复：填对方游戏名 → 一键复制官方格式 /w 密语（英文，适合 WM 买家）"""
         win = tk.Toplevel(self.root)
-        win.title("设置")
-        win.geometry("580x680")
-        win.configure(bg="#f5f6f8")
+        win.title("交易话术 · 快捷回复")
+        win.configure(bg=TH["bg"])
         win.transient(self.root)
         win.attributes("-topmost", True)
-        tk.Label(win, text="设置", bg="#f5f6f8", fg="#1f2937",
-                 font=("Microsoft YaHei UI", 12, "bold")).pack(pady=(12, 6))
-        body = tk.Frame(win, bg="#f5f6f8")
-        body.pack(fill="both", expand=True, padx=20)
+        win.resizable(False, False)
+        tk.Label(win, text="💬 交易话术", bg=TH["bg"], fg=TH["title"],
+                 font=("Microsoft YaHei UI", 13, "bold")).pack(anchor="w", padx=22, pady=(14, 1))
+        tk.Label(win, text="填对方游戏名 → 点「复制」自动生成 /w 玩家名 …（带 warframe.market 标识，符合官方交易密语）；不填就复制纯回复。",
+                 bg=TH["bg"], fg=TH["muted"], font=("Microsoft YaHei UI", 8), wraplength=520,
+                 justify="left").pack(anchor="w", padx=22)
+        nrow = tk.Frame(win, bg=TH["bg"])
+        nrow.pack(fill="x", padx=22, pady=(10, 4))
+        tk.Label(nrow, text="对方游戏名：", bg=TH["bg"], fg=TH["fg2"],
+                 font=("Microsoft YaHei UI", 9)).pack(side="left")
+        name_var = tk.StringVar(value="")
+        ttk.Entry(nrow, textvariable=name_var, width=24).pack(side="left", padx=(4, 0))
+        tk.Label(nrow, text="（可不填）", bg=TH["bg"], fg=TH["faint"],
+                 font=("Microsoft YaHei UI", 8)).pack(side="left", padx=(6, 0))
+        tk.Frame(win, bg=TH["subtle"], height=1).pack(fill="x", padx=22, pady=(6, 2))
+        phrases = [
+            ("买家问：还在吗？", "Yes, it's still available. Ready to trade whenever you are — what's your IGN?"),
+            ("买家问：能便宜点吗？", "Sorry, the price is already as low as I can go. Thanks for understanding!"),
+            ("买家说：现在交易 / 来交易", "Sure! I'm online now. Please send me an invite (or tell me your IGN) — my IGN is King_WYZ."),
+            ("让买家稍等 / 你在忙", "Give me a minute please, I'll be right there."),
+            ("你不在游戏里", "I'm not in game right now — I'll message you as soon as I'm back online. Thanks for waiting!"),
+            ("已经卖掉了", "Sorry, that one is already sold. Thanks for your interest!"),
+            ("交易完成", "Thanks for the trade — enjoy! :)"),
+        ]
+        for scene, reply in phrases:
+            row = tk.Frame(win, bg=TH["bg"])
+            row.pack(fill="x", padx=22, pady=(4, 0))
+            left = tk.Frame(row, bg=TH["bg"])
+            left.pack(side="left", fill="x", expand=True)
+            tk.Label(left, text=scene, bg=TH["bg"], fg=TH["muted"],
+                     font=("Microsoft YaHei UI", 8), anchor="w").pack(anchor="w")
+            tk.Label(left, text=reply, bg=TH["bg"], fg=TH["fg"], font=("Microsoft YaHei UI", 9),
+                     anchor="w", wraplength=400, justify="left").pack(anchor="w")
+
+            def _cp(r=reply):
+                nm = name_var.get().strip()
+                txt = (f"/w {nm} {r} (warframe.market) [WF-Assistant]" if nm else r)
+                try:
+                    self._copy(txt)
+                except Exception:
+                    pass
+                self.status.set("已复制话术：" + (txt[:60] + ("…" if len(txt) > 60 else "")))
+            ttk.Button(row, text="复制", command=_cp).pack(side="right", padx=(8, 0), anchor="n")
+        foot = tk.Frame(win, bg=TH["bg"])
+        foot.pack(fill="x", padx=22, pady=(10, 14))
+        tk.Label(foot, text="英文话术给国外买家最稳（WM 买家多为国外）；中文可自行改写。", bg=TH["bg"],
+                 fg=TH["faint"], font=("Microsoft YaHei UI", 8)).pack(side="left")
+        ttk.Button(foot, text="关闭", command=win.destroy).pack(side="right")
+        try:
+            win.update_idletasks()
+            win.geometry(f"600x{max(win.winfo_reqheight(), 300)}")
+        except Exception:
+            pass
+
+    def _check_site_login_reminder(self):
+        """7 天未登录官网保护：记录上次去官网登录的时间；≥5.5 天托盘提醒"""
+        try:
+            ts = float(self.settings.get("site_login_ts") or 0)
+            if ts <= 0:
+                self.settings["site_login_ts"] = time.time()
+                try:
+                    config.save_settings(self.settings)
+                except Exception:
+                    pass
+                return
+            days = (time.time() - ts) / 86400.0
+            if days >= 5.5:
+                self._notify("WM 订单保护",
+                             f"距上次去官网登录已 {int(days)} 天：7 天不登录网站订单会被隐藏 —— 去 warframe.market 登录一次（⚙ 设置 → 官网登录保护）")
+                try:
+                    config.log.info(f"官网登录提醒：已 {days:.1f} 天未记录官网登录")
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def show_settings(self):
+        BG = TH["bg"]
+        win = tk.Toplevel(self.root)
+        win.title("设置")
+        win.configure(bg=BG)
+        win.transient(self.root)
+        win.attributes("-topmost", True)
+        win.resizable(False, False)
+        # 标题 + 副标题
+        tk.Label(win, text="设置", bg=BG, fg=TH["fg"],
+                 font=("Microsoft YaHei UI", 14, "bold")).pack(pady=(10, 1))
+        tk.Label(win, text="改完点「保存」生效 · 设置会记住", bg=BG, fg=TH["muted"],
+                 font=("Microsoft YaHei UI", 8)).pack(pady=(0, 4))
+        body = tk.Frame(win, bg=BG)
+        body.pack(fill="both", expand=True, padx=30)
+
+        def section(title):
+            fr = tk.Frame(body, bg=BG)
+            fr.pack(fill="x", pady=(6, 0))
+            tk.Label(fr, text=title, bg=BG, fg=TH["muted"],
+                     font=("Microsoft YaHei UI", 8)).pack(side="left")
+
         v_tray = tk.BooleanVar(value=bool(self.settings.get("minimize_to_tray", True)))
         v_auto = tk.BooleanVar(value=bool(self.settings.get("autostart", False)))
         v_watch = tk.BooleanVar(value=bool(self.settings.get("watch_notify", True)))
         v_sound = tk.BooleanVar(value=bool(self.settings.get("notify_sound", True)))
 
         def cb(var, text, hint):
-            row = tk.Frame(body, bg="#f5f6f8")
-            row.pack(fill="x", pady=(8, 0))
-            ttk.Checkbutton(row, text=text, variable=var).pack(anchor="w")
+            row = tk.Frame(body, bg=BG)
+            row.pack(fill="x", pady=(3, 0))
+            ttk.Checkbutton(row, text=text, variable=var,
+                            style="Opt.TCheckbutton").pack(anchor="w")
             if hint:
-                tk.Label(row, text=hint, bg="#f5f6f8", fg="#6b7280",
-                         font=("Microsoft YaHei UI", 8), wraplength=420,
-                         justify="left").pack(anchor="w", padx=(24, 0))
+                tk.Label(row, text=hint, bg=BG, fg=TH["muted2"],
+                         font=("Microsoft YaHei UI", 8), wraplength=500,
+                         justify="left").pack(anchor="w", padx=(17, 0), pady=(1, 0))
 
+        section("🧰 托盘与启动")
         cb(v_tray, "关闭窗口时最小化到托盘",
            "保持「在线状态」和「自动跟价」；右键托盘图标可显示/退出。不勾 = 点 × 直接退出（网页会变离线）。")
         cb(v_auto, "开机自动启动（最小化到托盘）",
            "开机后自动在托盘运行：保持在线、自动跟价、成交提醒（写当前用户注册表 Run，可随时取消）。")
+
+        section("🔔 提醒")
         cb(v_watch, "订单成交 / 未读通知提醒",
            "每 2 分钟检查：订单被买走（从我的订单消失）、WM 未读私聊/通知增加 → 托盘气泡 + 提示音。")
         cb(v_sound, "提醒时响一声", "")
+
+        section("🔄 更新与联动")
         v_upd = tk.BooleanVar(value=bool(self.settings.get("auto_update", True)))
         cb(v_upd, "自动检查更新（发现新版弹窗提示 · 一键自动更新）",
            "启动时检查 GitHub 最新版；选「是」会自动下载、校验、重启，设置/登录/订单都保留。"
@@ -2481,19 +2735,79 @@ class App:
            "检测到 Warframe 运行 → 自动切「游戏中」；游戏退出 → 自动切「在线」（手动选的「不可见」不动）。"
            "官方条款：不在游戏里却挂「游戏中」可能被举报，建议开着。")
 
-        zrow = tk.Frame(body, bg="#f5f6f8")
-        zrow.pack(fill="x", pady=(10, 0))
-        tk.Label(zrow, text="界面缩放：", bg="#f5f6f8", fg="#1f2937",
+        section("🔐 官网登录保护")
+        _sl_ts = float(self.settings.get("site_login_ts") or 0)
+        _sl_days = int((time.time() - _sl_ts) // 86400) if _sl_ts else -1
+        _sl_lbl = tk.StringVar(value=("上次官网登录：%d 天前" % _sl_days) if _sl_days >= 0 else "上次官网登录：没记录")
+        _slrow = tk.Frame(body, bg=BG)
+        _slrow.pack(fill="x", pady=(3, 0), padx=(17, 0))
+        tk.Label(_slrow, textvariable=_sl_lbl, bg=BG, fg=TH["fg2"],
+                 font=("Microsoft YaHei UI", 9)).pack(side="left")
+
+        def _open_site_login():
+            try:
+                import webbrowser
+                webbrowser.open("https://warframe.market/")
+            except Exception:
+                pass
+            self.settings["site_login_ts"] = time.time()
+            try:
+                config.save_settings(self.settings)
+            except Exception:
+                pass
+            _sl_lbl.set("上次官网登录：刚刚（已重置计时）")
+            self.status.set("已打开 warframe.market —— 登录完成后回来即可（计时已重置）")
+            try:
+                config.log.info("官网登录保护：已打开官网并重置计时")
+            except Exception:
+                pass
+
+        ttk.Button(_slrow, text="打开官网登录（重置计时）", command=_open_site_login).pack(side="left", padx=(12, 0))
+        tk.Label(body, text="WM 规则：连续 7 天未登录网站订单会被隐藏（API 令牌不算网站登录）→ 每周点一次上面按钮；超 5.5 天会托盘提醒。",
+                 bg=BG, fg=TH["muted"], font=("Microsoft YaHei UI", 8), wraplength=500,
+                 justify="left").pack(anchor="w", padx=(17, 0), pady=(2, 0))
+
+        section("🎨 主题配色")
+        _theme_keys = list(themes.THEME_ORDER)
+        _cur_theme = self.settings.get("ui_theme") or themes.current_key()
+        if _cur_theme not in themes.THEMES:
+            _cur_theme = themes.DEFAULT_THEME
+        theme_var = tk.StringVar(value=_cur_theme)
+        tgrid = tk.Frame(body, bg=BG)
+        tgrid.pack(fill="x", pady=(2, 0), padx=(17, 0))
+        for _i, _k in enumerate(_theme_keys):
+            _t = themes.THEMES[_k]
+            _c = _t["colors"]
+            _cell = tk.Frame(tgrid, bg=BG)
+            _cell.grid(row=_i // 2, column=_i % 2, sticky="w", padx=(0, 18), pady=3)
+            _sw = tk.Frame(_cell, bg=_c["accent"], width=16, height=16,
+                           highlightthickness=1, highlightbackground=_c["border"])
+            _sw.pack(side="left", padx=(0, 8))
+            _sw.pack_propagate(False)
+            tk.Radiobutton(_cell, text=f"{_t['emoji']} {_t['label']}", variable=theme_var, value=_k,
+                           bg=BG, fg=TH["fg2"], activebackground=BG, activeforeground=TH["accent_hi"],
+                           selectcolor=TH["card"], highlightthickness=0,
+                           font=("Microsoft YaHei UI", 9), cursor="hand2").pack(side="left")
+        tk.Label(body, text="4 套暗色主题任选；点「保存」→ 问你是否自动重启 → 重启后生效（会记住选择）。",
+                 bg=BG, fg=TH["muted"], font=("Microsoft YaHei UI", 8), wraplength=500,
+                 justify="left").pack(anchor="w", padx=(17, 0), pady=(3, 0))
+
+        section("🖥 界面")
+        zrow = tk.Frame(body, bg=BG)
+        zrow.pack(fill="x", pady=(3, 0), padx=(17, 0))
+        tk.Label(zrow, text="界面缩放：", bg=BG, fg=TH["fg"],
                  font=("Microsoft YaHei UI", 9)).pack(side="left")
         _cur_z = int(round(float(self.settings.get("ui_scale", 1.0) or 1.0) * 100))
         zvar = tk.StringVar(value=f"{_cur_z}%")
         ttk.Combobox(zrow, textvariable=zvar, state="readonly", width=6,
-                     values=["80%", "90%", "100%", "110%", "125%", "150%"], takefocus=0).pack(side="left", padx=4)
-        tk.Label(zrow, text="重启生效；也可 Ctrl + = 放大 / Ctrl + - 缩小 / Ctrl + 0 恢复 100%",
-                 bg="#f5f6f8", fg="#6b7280", font=("Microsoft YaHei UI", 8)).pack(side="left")
-        tk.Label(body, text="窗口可自由拖动放大 / 最大化，位置和大小会自动记住；字/界面太大或太小就调界面缩放（放大后滚动查看，或 90% 一屏看更多）",
-                 bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 8), wraplength=480,
-                 justify="left").pack(anchor="w", pady=(4, 0))
+                     values=["80%", "90%", "100%", "110%", "125%", "150%"],
+                     takefocus=0).pack(side="left", padx=(6, 10))
+        tk.Label(zrow, text="重启生效", bg=BG, fg=TH["muted2"],
+                 font=("Microsoft YaHei UI", 8)).pack(side="left")
+        tk.Label(body, text="也可 Ctrl + = 放大 / Ctrl + - 缩小 / Ctrl + 0 恢复 100%；窗口可自由拖动放大 / 最大化，位置和大小会自动记住。",
+                 bg=BG, fg=TH["muted"], font=("Microsoft YaHei UI", 8), wraplength=500,
+                 justify="left").pack(anchor="w", padx=(17, 0), pady=(3, 0))
+        tk.Frame(body, bg=TH["subtle"], height=1).pack(fill="x", pady=(8, 0))
 
         def save():
             try:
@@ -2508,6 +2822,11 @@ class App:
             self.settings["notify_sound"] = bool(v_sound.get())
             self.settings["auto_status_game"] = bool(v_game.get())
             self.settings["auto_update"] = bool(v_upd.get())
+            _old_theme = self.settings.get("ui_theme") or themes.DEFAULT_THEME
+            _new_theme = theme_var.get()
+            if _new_theme not in themes.THEMES:
+                _new_theme = _old_theme
+            self.settings["ui_theme"] = _new_theme
             config.save_settings(self.settings)
             self._game_prev = None
             msg = "设置已保存"
@@ -2518,20 +2837,44 @@ class App:
                 msg += f"；开机自启设置失败：{str(e)[:40]}"
             self.status.set(msg)
             win.destroy()
+            if _new_theme != _old_theme:
+                _ti = themes.THEMES.get(_new_theme, {})
+                if messagebox.askyesno(
+                        "界面主题",
+                        f"主题已切换为「{_ti.get('label', _new_theme)}」——\n需要重启软件才生效，现在自动重启吗？\n（选「否」则下次手动打开时生效）",
+                        parent=self.root):
+                    self._relaunch_app()
+                else:
+                    self.status.set(f"主题已保存为「{_ti.get('label', _new_theme)}」，下次打开生效")
+                return
             if abs(new_z - old_z) > 0.001:
                 self.root.after(150, lambda z=new_z: self._set_ui_scale(z))
 
-        ttk.Button(win, text="保存", command=save, style="Accent.TButton").pack(pady=(12, 6))
-        brow = tk.Frame(win, bg="#f5f6f8")
-        brow.pack(pady=(0, 4))
-        ttk.Button(brow, text="检查更新", command=self._manual_check_update).pack(side="left", padx=4)
-        ttk.Button(brow, text="更新日志", command=self._open_changelog).pack(side="left", padx=4)
-        ttk.Button(brow, text="清理空间", command=self._cleanup_now).pack(side="left", padx=4)
-        ttk.Button(brow, text="退出软件", command=self._confirm_quit).pack(side="left", padx=(14, 4))
-        brow2 = tk.Frame(win, bg="#f5f6f8")
-        brow2.pack(pady=(0, 10))
-        ttk.Button(brow2, text="打开数据文件夹", command=lambda: self._open_path(config.CONFIG_DIR)).pack(side="left", padx=4)
-        ttk.Button(brow2, text="打开日志", command=lambda: self._open_path(os.path.join(config.CONFIG_DIR, "app.log"))).pack(side="left", padx=4)
+        ttk.Button(win, text="保存", command=save, style="Accent.TButton",
+                   width=18).pack(pady=(9, 6))
+        # 功能按钮：3 列 × 2 行等宽网格
+        grid = tk.Frame(win, bg=BG)
+        grid.pack(fill="x", padx=28, pady=(0, 10))
+        for c in range(3):
+            grid.grid_columnconfigure(c, weight=1, uniform="setbtn")
+        items = [
+            ("检查更新", self._manual_check_update),
+            ("更新日志", self._open_changelog),
+            ("清理空间", self._cleanup_now),
+            ("打开数据文件夹", lambda: self._open_path(config.CONFIG_DIR)),
+            ("打开日志", lambda: self._open_path(os.path.join(config.CONFIG_DIR, "app.log"))),
+            ("退出软件", self._confirm_quit),
+        ]
+        for k, (txt, cmd) in enumerate(items):
+            ttk.Button(grid, text=txt, command=cmd).grid(
+                row=k // 3, column=k % 3, sticky="ew", padx=4, pady=2)
+        # 自适应高度（内容多高就多高，不留空也不算）
+        win.update_idletasks()
+        try:
+            h = max(int(win.winfo_reqheight()), 300)
+            win.geometry(f"600x{h}")
+        except Exception:
+            win.geometry("600x740")
 
     def _apply_autostart(self, enable):
         r"""开机自启：写/删 HKCU\Software\Microsoft\Windows\CurrentVersion\Run 的 WFAssistant 项"""
@@ -2567,42 +2910,42 @@ class App:
         win = tk.Toplevel(self.root)
         win.title("登录 warframe.market")
         win.geometry("520x430")
-        win.configure(bg="#f5f6f8")
+        win.configure(bg=TH["bg"])
         win.transient(self.root)
         win.attributes("-topmost", True)
         win.resizable(False, False)
-        tk.Label(win, text="账号登录", bg="#f5f6f8", fg="#1f2937",
+        tk.Label(win, text="账号登录", bg=TH["bg"], fg=TH["fg"],
                  font=("Microsoft YaHei UI", 13, "bold")).pack(anchor="w", padx=22, pady=(16, 2))
         tk.Label(win, text="输入你的 warframe.market 账号密码，软件直接向官方登录接口认证并自动拿令牌（不用开浏览器）。",
-                 bg="#f5f6f8", fg="#6b7280", font=("Microsoft YaHei UI", 9), wraplength=470, justify="left").pack(anchor="w", padx=22)
+                 bg=TH["bg"], fg=TH["muted2"], font=("Microsoft YaHei UI", 9), wraplength=470, justify="left").pack(anchor="w", padx=22)
         if logged:
             acc_now = saved.get("account") or ""
             tk.Label(win, text=f"当前：已登录{('（' + acc_now + '）') if acc_now else ''} ｜ 令牌剩余 {auth.remaining_days():.0f} 天 —— 重新输入密码可刷新登录",
-                     bg="#f5f6f8", fg="#16a34a", font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=22, pady=(6, 0))
-        form = tk.Frame(win, bg="#f5f6f8"); form.pack(fill="x", padx=22, pady=(12, 0))
-        tk.Label(form, text="账号（邮箱或用户名）：", bg="#f5f6f8", fg="#374151", width=19, anchor="w",
+                     bg=TH["bg"], fg=TH["ok"], font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=22, pady=(6, 0))
+        form = tk.Frame(win, bg=TH["bg"]); form.pack(fill="x", padx=22, pady=(12, 0))
+        tk.Label(form, text="账号（邮箱或用户名）：", bg=TH["bg"], fg=TH["fg2"], width=19, anchor="w",
                  font=("Microsoft YaHei UI", 9)).grid(row=0, column=0, sticky="w", pady=4)
         acc_var = tk.StringVar(value=saved.get("account") or "")
         acc_entry = ttk.Entry(form, textvariable=acc_var, width=32)
         acc_entry.grid(row=0, column=1, sticky="w", pady=4)
-        tk.Label(form, text="密码：", bg="#f5f6f8", fg="#374151", width=19, anchor="w",
+        tk.Label(form, text="密码：", bg=TH["bg"], fg=TH["fg2"], width=19, anchor="w",
                  font=("Microsoft YaHei UI", 9)).grid(row=1, column=0, sticky="w", pady=4)
         pw_var = tk.StringVar(value=saved.get("password") or "")
         pw_entry = ttk.Entry(form, textvariable=pw_var, width=32, show="\u25cf")
         pw_entry.grid(row=1, column=1, sticky="w", pady=4)
         show_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(form, text="显示密码", variable=show_var,
+        ttk.Checkbutton(form, text="显示密码", variable=show_var, style="Opt.TCheckbutton",
                         command=lambda: pw_entry.config(show="" if show_var.get() else "\u25cf")).grid(
-            row=2, column=1, sticky="w", pady=(0, 2))
+            row=2, column=1, sticky="w", pady=(2, 2))
         rem_var = tk.BooleanVar(value=(bool(saved.get("remember")) if saved.get("account") else True))
         ttk.Checkbutton(win, text="记住账号密码（本机加密保存 → 下次启动 / 令牌过期自动登录）",
-                        variable=rem_var).pack(anchor="w", padx=22, pady=(6, 0))
+                        variable=rem_var, style="Opt.TCheckbutton").pack(anchor="w", padx=22, pady=(8, 0))
         tk.Label(win, text="账号密码只提交给官方登录接口 api.warframe.market（不经过第三方）；密码用 Windows 本机加密（DPAPI）保存在本机，只有当前用户能解密。",
-                 bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 8), wraplength=470, justify="left").pack(anchor="w", padx=22, pady=(4, 0))
+                 bg=TH["bg"], fg=TH["muted"], font=("Microsoft YaHei UI", 8), wraplength=470, justify="left").pack(anchor="w", padx=22, pady=(4, 0))
         st = tk.StringVar(value="")
-        tk.Label(win, textvariable=st, bg="#f5f6f8", fg="#dc2626",
+        tk.Label(win, textvariable=st, bg=TH["bg"], fg=TH["danger"],
                  font=("Microsoft YaHei UI", 9), wraplength=470, justify="left").pack(anchor="w", padx=22, pady=(6, 0))
-        btns = tk.Frame(win, bg="#f5f6f8"); btns.pack(fill="x", padx=22, pady=(10, 12))
+        btns = tk.Frame(win, bg=TH["bg"]); btns.pack(fill="x", padx=22, pady=(10, 12))
 
         def close():
             try:
@@ -2647,7 +2990,7 @@ class App:
         btn_login = ttk.Button(btns, text="登录", command=do_submit, style="Accent.TButton", width=10)
         btn_login.pack(side="left")
         ttk.Button(btns, text="用浏览器登录（备用）",
-                   command=lambda: (close(), self.do_login_browser())).pack(side="left", padx=(8, 0))
+                   command=lambda: (close(), self.do_login_browser())).pack(side="left", padx=(6, 0))
         if logged:
             def logout():
                 try:
@@ -2667,13 +3010,18 @@ class App:
                 self.status.set("已退出登录（已清除本机令牌和保存的账号密码）")
                 config.log.info("已退出登录")
                 close()
-            ttk.Button(btns, text="退出登录", command=logout).pack(side="left", padx=(8, 0))
-        ttk.Button(btns, text="取消", command=close).pack(side="right")
+            ttk.Button(btns, text="退出登录", command=logout).pack(side="left", padx=(6, 0))
+        ttk.Button(btns, text="取消", command=close).pack(side="left", padx=(6, 0))
         acc_entry.bind("<Return>", lambda e: pw_entry.focus_set())
         pw_entry.bind("<Return>", do_submit)
         win.bind("<Escape>", lambda e: close())
         try:
             (pw_entry if (saved.get("account") or "") else acc_entry).focus_set()
+        except Exception:
+            pass
+        try:
+            win.update_idletasks()
+            win.geometry(f"520x{win.winfo_reqheight() + 2}")
         except Exception:
             pass
         return win
@@ -2761,9 +3109,407 @@ class App:
             self.root.after(0, _after_login)
         threading.Thread(target=work, daemon=True).start()
 
-    def build_price_tab(self, parent):
-        """查价·百科（合并）：能交易的显示价格 + 获取方式；不能交易的只显示获取方式"""
+    # ==================== 行情 · 排行（v1.4.0） ====================
+    def build_market_tab(self, parent):
+        """行情 · 排行：热销（48h 成交量）/ 24h 涨跌 / 新挂单榜 / 我的销售排行；点物品看 90 天走势"""
         f = ttk.Frame(parent)
+        bar = ttk.Frame(f)
+        bar.pack(fill="x", padx=10, pady=(8, 2))
+        self.market_refresh_btn = ttk.Button(bar, text="刷新行情", command=self.do_market_refresh,
+                                             style="Accent.TButton")
+        self.market_refresh_btn.pack(side="left")
+        self.market_state = tk.StringVar(value="点「刷新行情」加载")
+        tk.Label(bar, textvariable=self.market_state, bg=TH["bg"], fg=TH["muted2"],
+                 font=("Microsoft YaHei UI", 9)).pack(side="left", padx=10)
+        tk.Label(f, text="数据来自 warframe.market 官方接口：近 4 小时全站新挂单 + 候选物品近 48 小时 / 90 天成交统计（缓存 20 分钟）。点物品名看 90 天走势。",
+                 bg=TH["bg"], fg=TH["muted"], font=("Microsoft YaHei UI", 8), wraplength=930,
+                 justify="left").pack(anchor="w", padx=10, pady=(0, 4))
+        wrap = ttk.Frame(f)
+        wrap.pack(fill="both", expand=True)
+        self.market_canvas = tk.Canvas(wrap, highlightthickness=0, bg=TH["bg"])
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=self.market_canvas.yview)
+        self.market_inner = ttk.Frame(self.market_canvas)
+        self.market_inner.bind("<Configure>",
+                               lambda e: self.market_canvas.configure(scrollregion=self.market_canvas.bbox("all")))
+        _mw = self.market_canvas.create_window((0, 0), window=self.market_inner, anchor="nw")
+        self.market_canvas.bind("<Configure>", lambda e, w=_mw: self.market_canvas.itemconfigure(w, width=e.width))
+        self.market_canvas.configure(yscrollcommand=sb.set)
+        self.market_canvas.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self._market_data = None
+        self._market_busy = False
+        self.root.after(1500, lambda: self._market_load(False))
+        return f
+
+    def _market_load(self, force=False):
+        if getattr(self, "_market_busy", False):
+            return
+        self._market_busy = True
+        try:
+            self.market_refresh_btn.config(state="disabled")
+        except Exception:
+            pass
+        self.market_state.set("正在加载行情…")
+
+        def prog(msg, i, n):
+            try:
+                self.root.after(0, lambda m=msg: self.market_state.set(m))
+            except Exception:
+                pass
+
+        def work():
+            data, err = None, ""
+            try:
+                data = market.build_rank(progress=prog, force=force)
+            except Exception as e:
+                err = str(e)[:70]
+                try:
+                    config.log.warning(f"行情加载失败：{err}")
+                except Exception:
+                    pass
+
+            def done():
+                self._market_busy = False
+                try:
+                    self.market_refresh_btn.config(state="normal")
+                except Exception:
+                    pass
+                if data is not None:
+                    self._market_data = data
+                    self._render_market()
+                else:
+                    self.market_state.set(f"行情加载失败：{err} —— 点「刷新行情」重试")
+            try:
+                self.root.after(0, done)
+            except Exception:
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
+    def do_market_refresh(self):
+        self._market_load(force=True)
+
+    def _render_market(self):
+        data = self._market_data or {}
+        inner = self.market_inner
+        for w in inner.winfo_children():
+            w.destroy()
+        ts = float(data.get("ts") or 0)
+        self.market_state.set(
+            f"更新于 {time.strftime('%H:%M', time.localtime(ts))} · 近 4 小时新挂单 {data.get('orders_total', 0)} 条 · 候选 {data.get('top_n', 0)} 个")
+        BG = TH["bg"]
+
+        def head(text, sub=""):
+            fr = tk.Frame(inner, bg=BG)
+            fr.pack(fill="x", padx=10, pady=(12, 2))
+            tk.Label(fr, text=text, bg=BG, fg=TH["title"],
+                     font=("Microsoft YaHei UI", 11, "bold")).pack(side="left")
+            if sub:
+                tk.Label(fr, text=sub, bg=BG, fg=TH["muted"],
+                         font=("Microsoft YaHei UI", 8)).pack(side="left", padx=(8, 0), pady=(3, 0))
+
+        def item_link(parent, r, c, it, padx=(0, 10)):
+            lb = tk.Label(parent, text=(it.get("zh") or it.get("slug") or "?"), bg=BG, fg=TH["accent"],
+                          font=("Microsoft YaHei UI", 9), cursor="hand2")
+            lb.grid(row=r, column=c, sticky="w", padx=padx, pady=1)
+            lb.bind("<Button-1>", lambda e, s=it.get("slug"), z=it.get("zh"): self._market_show_trend(s, z))
+
+        # ---- 热销排行 ----
+        hot = market.hot_rank(data, 10)
+        head("🏆 热销排行", f"近 48 小时成交量 · 候选：近 4 小时新挂单最多的 {data.get('top_n', 0)} 个物品")
+        if not hot:
+            tk.Label(inner, text="暂无足够成交数据（或还没加载完）", bg=BG, fg=TH["muted"],
+                     font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=14)
+        else:
+            g = tk.Frame(inner, bg=BG)
+            g.pack(fill="x", padx=14)
+            cols = [("#", 26), ("物品", 250), ("48h 成交", 70), ("成交均价", 72), ("24h 涨跌", 86),
+                    ("近4h新挂单", 120), ("最低卖价", 70)]
+            for ci, (cn, cw) in enumerate(cols):
+                tk.Label(g, text=cn, bg=BG, fg=TH["muted"], font=("Microsoft YaHei UI", 8),
+                         anchor="w").grid(row=0, column=ci, sticky="w", pady=(0, 2))
+                g.grid_columnconfigure(ci, minsize=cw)
+            for ri, it in enumerate(hot, 1):
+                tk.Label(g, text=str(ri), bg=BG, fg=TH["muted2"],
+                         font=("Microsoft YaHei UI", 9)).grid(row=ri, column=0, sticky="w", pady=1)
+                item_link(g, ri, 1, it)
+                tk.Label(g, text=str(it.get("vol48") or 0), bg=BG, fg=TH["fg"],
+                         font=("Microsoft YaHei UI", 9, "bold")).grid(row=ri, column=2, sticky="w", pady=1)
+                avg = it.get("avg48")
+                tk.Label(g, text=(f"{avg:g}p" if avg is not None else "—"), bg=BG, fg=TH["fg2"],
+                         font=("Microsoft YaHei UI", 9)).grid(row=ri, column=3, sticky="w", pady=1)
+                ch = it.get("chg24")
+                if ch is None:
+                    ctxt, ccol = "—", TH["faint"]
+                elif ch > 0:
+                    ctxt, ccol = f"▲ {ch:+.1f}%", TH["ok"]
+                elif ch < 0:
+                    ctxt, ccol = f"▼ {ch:+.1f}%", TH["danger2"]
+                else:
+                    ctxt, ccol = "0.0%", TH["muted2"]
+                tk.Label(g, text=ctxt, bg=BG, fg=ccol,
+                         font=("Microsoft YaHei UI", 9)).grid(row=ri, column=4, sticky="w", pady=1)
+                tk.Label(g, text=f"{it.get('orders', 0)}（卖{it.get('sell', 0)}/买{it.get('buy', 0)}）", bg=BG,
+                         fg=TH["muted2"], font=("Microsoft YaHei UI", 9)).grid(row=ri, column=5, sticky="w", pady=1)
+                sm = it.get("sell_min")
+                tk.Label(g, text=(f"{sm}p" if sm is not None else "—"), bg=BG, fg=TH["fg2"],
+                         font=("Microsoft YaHei UI", 9)).grid(row=ri, column=6, sticky="w", pady=1)
+
+        # ---- 涨跌榜 ----
+        up, down = market.movers(data, 5)
+        mrow = tk.Frame(inner, bg=BG)
+        mrow.pack(fill="x", padx=10, pady=(10, 2))
+        for title, arr in (("📈 24h 涨幅 Top", up), ("📉 24h 跌幅 Top", down)):
+            box = tk.Frame(mrow, bg=BG)
+            box.pack(side="left", fill="x", expand=True, padx=(4, 16))
+            tk.Label(box, text=title, bg=BG, fg=TH["title"],
+                     font=("Microsoft YaHei UI", 11, "bold")).pack(anchor="w")
+            tk.Label(box, text="24h 成交均价 vs 前 24h（候选里 48h 成交 ≥2 的）", bg=BG, fg=TH["muted"],
+                     font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(0, 2))
+            if not arr:
+                tk.Label(box, text="数据不足（成交太少）", bg=BG, fg=TH["muted"],
+                         font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+                continue
+            for it in arr:
+                r = tk.Frame(box, bg=BG)
+                r.pack(fill="x", pady=1)
+                lb = tk.Label(r, text=(it.get("zh") or it.get("slug") or "?"), bg=BG, fg=TH["accent"],
+                              font=("Microsoft YaHei UI", 9), cursor="hand2")
+                lb.pack(side="left")
+                lb.bind("<Button-1>", lambda e, s=it.get("slug"), z=it.get("zh"): self._market_show_trend(s, z))
+                ch = it.get("chg24") or 0
+                tk.Label(r, text=f"{ch:+.1f}%", bg=BG, fg=(TH["ok"] if ch >= 0 else TH["danger2"]),
+                         font=("Microsoft YaHei UI", 9, "bold")).pack(side="left", padx=(8, 0))
+                tk.Label(r, text=f"现约 {it.get('avg24') or '—'}p", bg=BG, fg=TH["muted2"],
+                         font=("Microsoft YaHei UI", 8)).pack(side="left", padx=(8, 0))
+
+        # ---- 新挂单榜 ----
+        head("🆕 近 4 小时新挂单 Top 12", "全站新挂单（卖 + 买），按条数")
+        rec = (data.get("recent") or [])[:12]
+        if not rec:
+            tk.Label(inner, text="暂无新挂单数据", bg=BG, fg=TH["muted"],
+                     font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=14)
+        else:
+            g2 = tk.Frame(inner, bg=BG)
+            g2.pack(fill="x", padx=14)
+            cols2 = [("#", 26), ("物品", 260), ("新挂单", 60), ("卖 / 买", 80), ("数量", 52),
+                     ("最低卖价", 70), ("最高收价", 70)]
+            for ci, (cn, cw) in enumerate(cols2):
+                tk.Label(g2, text=cn, bg=BG, fg=TH["muted"], font=("Microsoft YaHei UI", 8),
+                         anchor="w").grid(row=0, column=ci, sticky="w", pady=(0, 2))
+                g2.grid_columnconfigure(ci, minsize=cw)
+            for ri, it in enumerate(rec, 1):
+                tk.Label(g2, text=str(ri), bg=BG, fg=TH["muted2"],
+                         font=("Microsoft YaHei UI", 9)).grid(row=ri, column=0, sticky="w", pady=1)
+                item_link(g2, ri, 1, it)
+                tk.Label(g2, text=str(it.get("orders") or 0), bg=BG, fg=TH["fg"],
+                         font=("Microsoft YaHei UI", 9, "bold")).grid(row=ri, column=2, sticky="w", pady=1)
+                tk.Label(g2, text=f"{it.get('sell', 0)} / {it.get('buy', 0)}", bg=BG, fg=TH["fg2"],
+                         font=("Microsoft YaHei UI", 9)).grid(row=ri, column=3, sticky="w", pady=1)
+                tk.Label(g2, text=str(it.get("qty") or 0), bg=BG, fg=TH["fg2"],
+                         font=("Microsoft YaHei UI", 9)).grid(row=ri, column=4, sticky="w", pady=1)
+                sm = it.get("sell_min")
+                bm = it.get("buy_max")
+                tk.Label(g2, text=(f"{sm}p" if sm is not None else "—"), bg=BG, fg=TH["fg2"],
+                         font=("Microsoft YaHei UI", 9)).grid(row=ri, column=5, sticky="w", pady=1)
+                tk.Label(g2, text=(f"{bm}p" if bm is not None else "—"), bg=BG, fg=TH["fg2"],
+                         font=("Microsoft YaHei UI", 9)).grid(row=ri, column=6, sticky="w", pady=1)
+
+        # ---- 我的销售排行 ----
+        try:
+            mine, n_names, n_trades = market.my_sales(8)
+        except Exception:
+            mine, n_names, n_trades = [], 0, 0
+        head("🧾 我的销售排行", f"基于本机成交/下架记录（订单从「我的订单」消失时自动记）· 共 {n_trades} 条")
+        if not mine:
+            tk.Label(inner, text="还没有成交/下架记录 —— 订单从「我的订单」消失时会自动记一笔（在「自动跟价·监控」页也能看）。",
+                     bg=BG, fg=TH["muted"], font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=14)
+        else:
+            g3 = tk.Frame(inner, bg=BG)
+            g3.pack(fill="x", padx=14)
+            cols3 = [("#", 26), ("物品", 280), ("单数", 60), ("数量", 60), ("收入（白金）", 90), ("最近一笔", 100)]
+            for ci, (cn, cw) in enumerate(cols3):
+                tk.Label(g3, text=cn, bg=BG, fg=TH["muted"], font=("Microsoft YaHei UI", 8),
+                         anchor="w").grid(row=0, column=ci, sticky="w", pady=(0, 2))
+                g3.grid_columnconfigure(ci, minsize=cw)
+            for ri, it in enumerate(mine, 1):
+                tk.Label(g3, text=str(ri), bg=BG, fg=TH["muted2"],
+                         font=("Microsoft YaHei UI", 9)).grid(row=ri, column=0, sticky="w", pady=1)
+                tk.Label(g3, text=it.get("name") or "?", bg=BG, fg=TH["fg"],
+                         font=("Microsoft YaHei UI", 9)).grid(row=ri, column=1, sticky="w", pady=1)
+                tk.Label(g3, text=str(it.get("n") or 0), bg=BG, fg=TH["fg2"],
+                         font=("Microsoft YaHei UI", 9)).grid(row=ri, column=2, sticky="w", pady=1)
+                tk.Label(g3, text=str(it.get("qty") or 0), bg=BG, fg=TH["fg2"],
+                         font=("Microsoft YaHei UI", 9)).grid(row=ri, column=3, sticky="w", pady=1)
+                tk.Label(g3, text=f"{it.get('total') or 0}p", bg=BG, fg=TH["accent"],
+                         font=("Microsoft YaHei UI", 9, "bold")).grid(row=ri, column=4, sticky="w", pady=1)
+                lts = it.get("last") or 0
+                tk.Label(g3, text=(time.strftime("%m-%d %H:%M", time.localtime(lts)) if lts else "—"), bg=BG,
+                         fg=TH["muted2"], font=("Microsoft YaHei UI", 8)).grid(row=ri, column=5, sticky="w", pady=1)
+        tk.Frame(inner, bg=BG, height=12).pack()
+
+    def _market_show_trend(self, slug, zh):
+        if not slug:
+            return
+        self.status.set(f"正在拉取「{zh}」行情走势…")
+
+        def work():
+            payload, err = None, ""
+            try:
+                payload = market.fetch_stats(slug)
+            except Exception as e:
+                err = str(e)[:60]
+            s = market.summarize_stats(payload) if payload else {}
+            pts = market.trend_series(payload) if payload else []
+
+            def done():
+                if not payload:
+                    self.status.set(f"走势加载失败：{err or '无数据'}")
+                    return
+                self._show_trend_dialog(slug, zh, s or {}, pts)
+            try:
+                self.root.after(0, done)
+            except Exception:
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
+    def _price_show_trend(self):
+        info = getattr(self, "_last_price_info", None) or {}
+        slug = info.get("slug")
+        if not slug:
+            messagebox.showinfo("行情走势", "先在「百科」查一个物品，再点「走势」。", parent=self.root)
+            return
+        self._market_show_trend(slug, info.get("disp") or slug)
+
+    def _show_trend_dialog(self, slug, zh, s, pts):
+        win = tk.Toplevel(self.root)
+        win.title(f"行情走势 · {zh}")
+        win.configure(bg=TH["bg"])
+        win.transient(self.root)
+        win.attributes("-topmost", True)
+        win.resizable(False, False)
+        tk.Label(win, text=f"📈 {zh}", bg=TH["bg"], fg=TH["title"],
+                 font=("Microsoft YaHei UI", 13, "bold")).pack(anchor="w", padx=20, pady=(14, 2))
+        parts = []
+        if s.get("last") is not None:
+            parts.append(f"最新成交约 {s['last']:g}p")
+        if s.get("chg24") is not None:
+            parts.append(f"24h 涨跌 {s['chg24']:+.1f}%")
+        if s.get("vol48") is not None:
+            parts.append(f"48h 成交 {s['vol48']} 单")
+        if s.get("vol90") is not None:
+            parts.append(f"90 天成交 {s['vol90']} 单")
+        if s.get("avg90") is not None:
+            parts.append(f"90 天均价 {s['avg90']:g}p")
+        if s.get("hi90") is not None:
+            parts.append(f"90 天高/低 {s['hi90']:g}/{s['lo90']:g}p")
+        tk.Label(win, text=" ｜ ".join(parts) or "暂无成交统计", bg=TH["bg"], fg=TH["muted2"],
+                 font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=20)
+        W, H = 640, 280
+        cv = tk.Canvas(win, width=W, height=H, bg=TH["bg"], highlightthickness=1,
+                       highlightbackground=TH["border"])
+        cv.pack(padx=20, pady=(10, 4))
+        if not pts:
+            cv.create_text(W // 2, H // 2, text="暂无成交数据（这件物品最近 90 天没有成交记录）",
+                           fill=TH["muted"], font=("Microsoft YaHei UI", 10))
+        else:
+            l, r, t0, b0 = 52, 16, 16, H - 34
+            vol_h = 42
+            line_bottom = b0 - vol_h - 8
+            vals = [p["avg"] for p in pts]
+            vmin, vmax = min(vals), max(vals)
+            if vmax == vmin:
+                vmax += 1
+                vmin = max(0, vmin - 1)
+            pad = (vmax - vmin) * 0.08
+            vmin, vmax = max(0, vmin - pad), vmax + pad
+            tt0, tt1 = pts[0]["t"], pts[-1]["t"]
+            span = max(1.0, tt1 - tt0)
+
+            def X(t):
+                return l + (t - tt0) / span * (W - l - r)
+
+            def Y(v):
+                return line_bottom - (v - vmin) / (vmax - vmin) * (line_bottom - t0)
+
+            for k in range(4):
+                yv = vmin + (vmax - vmin) * k / 3
+                yy = Y(yv)
+                cv.create_line(l, yy, W - r, yy, fill=TH["line"])
+                cv.create_text(l - 6, yy, text=(f"{yv:.0f}"), anchor="e", fill=TH["muted"],
+                               font=("Microsoft YaHei UI", 8))
+            maxvol = max(p["vol"] for p in pts) or 1
+            bw = max(2.0, min(8.0, (W - l - r) / max(1, len(pts)) * 0.6))
+            for p in pts:
+                xx = X(p["t"])
+                hh = (p["vol"] / maxvol) * vol_h
+                cv.create_rectangle(xx - bw / 2, b0 - hh, xx + bw / 2, b0, fill=TH["border"], outline="")
+            co = []
+            for p in pts:
+                co.append(X(p["t"]))
+                co.append(Y(p["avg"]))
+            if len(co) >= 4:
+                cv.create_line(*co, fill=TH["accent"], width=2)
+            for p in pts:
+                xx, yy = X(p["t"]), Y(p["avg"])
+                cv.create_oval(xx - 2, yy - 2, xx + 2, yy + 2, fill=TH["accent"], outline="")
+            cv.create_text(l, b0 + 12, text=pts[0]["date"], anchor="w", fill=TH["muted"],
+                           font=("Microsoft YaHei UI", 8))
+            cv.create_text(W - r, b0 + 12, text=pts[-1]["date"], anchor="e", fill=TH["muted"],
+                           font=("Microsoft YaHei UI", 8))
+            mid = pts[len(pts) // 2]
+            cv.create_text(X(mid["t"]), b0 + 12, text=mid["date"], anchor="center", fill=TH["muted"],
+                           font=("Microsoft YaHei UI", 8))
+            cv.create_text(l, t0 - 6, text="成交均价", anchor="w", fill=TH["muted"],
+                           font=("Microsoft YaHei UI", 8))
+            cv.create_text(W - r, b0 - 4, text="成交量", anchor="e", fill=TH["faint"],
+                           font=("Microsoft YaHei UI", 8))
+        tk.Label(win, text="90 天日线：每日成交均价（只画有成交的日子）· 柱 = 当日成交量", bg=TH["bg"],
+                 fg=TH["muted"], font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=20)
+        brow = tk.Frame(win, bg=TH["bg"])
+        brow.pack(fill="x", padx=20, pady=(10, 14))
+
+        def goto_price():
+            try:
+                win.destroy()
+                self.switch_tab(0)
+                self.price_entry.delete(0, "end")
+                self.price_entry.insert(0, zh)
+                self.do_price()
+            except Exception:
+                pass
+        ttk.Button(brow, text="去百科查价", command=goto_price).pack(side="left")
+        ttk.Button(brow, text="关闭", command=win.destroy).pack(side="right")
+        try:
+            win.update_idletasks()
+            win.geometry(f"680x{win.winfo_reqheight()}")
+        except Exception:
+            pass
+
+    def build_price_tab(self, parent):
+        """百科：查价 / 获取方式 / 遗物查询 + 对照表（顶部子页切换）"""
+        outer = ttk.Frame(parent)
+        seg = ttk.Frame(outer)
+        seg.pack(fill="x", padx=10, pady=(6, 2))
+        self._ba_mode = "price"
+        self.ba_price_btn = tk.Button(seg, text="查价 · 百科", bd=0, bg=TH["bg"], fg=TH["accent_mid"],
+                                      relief="flat", cursor="hand2", highlightthickness=0,
+                                      font=("Microsoft YaHei UI", 10, "bold"), padx=14, pady=5,
+                                      command=lambda: self._ba_switch("price"))
+        self.ba_price_btn.pack(side="left")
+        self.ba_check_btn = tk.Button(seg, text="对照表", bd=0, bg=TH["bg"], fg=TH["muted"],
+                                      relief="flat", cursor="hand2", highlightthickness=0,
+                                      font=("Microsoft YaHei UI", 10), padx=14, pady=5,
+                                      command=lambda: self._ba_switch("check"))
+        self.ba_check_btn.pack(side="left", padx=(4, 0))
+        self._ba_hint = tk.Label(seg, text="", bg=TH["bg"], fg=TH["muted"],
+                                 font=("Microsoft YaHei UI", 8))
+        self._ba_hint.pack(side="left", padx=10)
+        self.ba_price_frame = ttk.Frame(outer)
+        self.ba_check_frame = ttk.Frame(outer)
+        self._build_check_into(self.ba_check_frame)
+        self.ba_price_frame.pack(fill="both", expand=True)
+        self._ba_style()
+        f = self.ba_price_frame
         # 物品搜索
         top = ttk.Frame(f)
         top.pack(fill="x", padx=10, pady=(10, 2))
@@ -2776,9 +3522,6 @@ class App:
         self.price_btn = ttk.Button(top, text="查询", command=self.do_price,
                                     style="Accent.TButton", width=10)
         self.price_btn.pack(side="left")
-        tk.Label(f, text="价格 + 百科二合一：能交易的显示「价格 + 获取方式」，不能交易的显示「获取方式」（↑↓ 选候选，回车确认）",
-                 bg="#f5f6f8", fg="#9ca3af",
-                 font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=10)
         self.price_recent_frame = ttk.Frame(f)
         self.price_recent_frame.pack(fill="x", padx=10)
         self._recent_show(self.price_recent_frame, "recent_price", self._price_from_recent)
@@ -2788,7 +3531,7 @@ class App:
         self.suggest_frame = ttk.Frame(f)
         self.suggest_list = tk.Listbox(self.suggest_frame, height=6, font=("Microsoft YaHei UI", 9),
                                        activestyle="none", exportselection=False,
-                                       selectbackground="#1d6fa5", selectforeground="#ffffff")
+                                       selectbackground=TH["accent_deep"], selectforeground=TH["sel_fg"])
         self.suggest_list.pack(fill="x", padx=10)
         self.suggest_list.bind("<ButtonRelease-1>", self._on_suggest_pick)
         self.suggest_list.bind("<Return>", self._on_suggest_pick)
@@ -2811,7 +3554,7 @@ class App:
         self.relic_suggest_list = tk.Listbox(self.relic_suggest_frame, height=6,
                                              font=("Microsoft YaHei UI", 9),
                                              activestyle="none", exportselection=False,
-                                             selectbackground="#1d6fa5", selectforeground="#ffffff")
+                                             selectbackground=TH["accent_deep"], selectforeground=TH["sel_fg"])
         self.relic_suggest_list.pack(fill="x", padx=10)
         self.relic_suggest_list.bind("<ButtonRelease-1>", self._on_relic_suggest_pick)
         self.relic_suggest_list.bind("<Return>", self._on_relic_suggest_pick)
@@ -2823,7 +3566,7 @@ class App:
         frame = ttk.Frame(f)
         frame.pack(fill="both", expand=True, padx=10, pady=(4, 8))
         self._wiki_detail_frame = frame
-        canvas = tk.Canvas(frame, highlightthickness=0, bg="#f5f6f8")
+        canvas = tk.Canvas(frame, highlightthickness=0, bg=TH["bg"])
         sb = ttk.Scrollbar(frame, orient="vertical", command=canvas.yview)
         self.price_inner = ttk.Frame(canvas)
         self.price_inner.bind("<Configure>",
@@ -2837,10 +3580,10 @@ class App:
         # 滚轮：统一由 _on_mousewheel 处理（全局绑定）
         # 价格区
         self.price_result_label = tk.Label(self.price_inner, text="查询结果",
-                                           bg="#f5f6f8", fg="#374151",
+                                           bg=TH["bg"], fg=TH["fg2"],
                                            font=("Microsoft YaHei UI", 9, "bold"))
         self.price_result_label.pack(anchor="w", pady=(2, 0))
-        rf = tk.Frame(self.price_inner, bg="#f5f6f8")
+        rf = tk.Frame(self.price_inner, bg=TH["bg"])
         rf.pack(fill="x", pady=(1, 2))
         for c in (1, 3, 5):
             rf.columnconfigure(c, weight=1)
@@ -2851,13 +3594,13 @@ class App:
             ("sug", 2, 0, "建议上架："), ("buy", 2, 2, "最高买价："), ("tip", 2, 4, ""),
         ]
         for key, row, col, title in layout:
-            tk.Label(rf, text=title, bg="#f5f6f8", fg="#6b7280",
+            tk.Label(rf, text=title, bg=TH["bg"], fg=TH["muted2"],
                      font=("Microsoft YaHei UI", 9)).grid(row=row, column=col, sticky="w")
-            lbl = tk.Label(rf, text="—", bg="#f5f6f8", fg="#1f2937", anchor="w",
+            lbl = tk.Label(rf, text="—", bg=TH["bg"], fg=TH["fg"], anchor="w",
                            font=("Microsoft YaHei UI", 9, "bold"))
             lbl.grid(row=row, column=col + 1, sticky="w", padx=(0, 14))
             self._price_cells[key] = lbl
-        self._price_cells["tip"].config(font=("Microsoft YaHei UI", 8), fg="#9ca3af")
+        self._price_cells["tip"].config(font=("Microsoft YaHei UI", 8), fg=TH["muted"])
         # 等级切换（mod/赋能才显示）
         self.rank_frame = ttk.Frame(self.price_inner)
         self.rank_frame.pack(fill="x", pady=(2, 0))
@@ -2868,11 +3611,12 @@ class App:
         ttk.Button(act, text="复制报价", command=self._copy_quote).pack(side="left", padx=6)
         self.set_btn = ttk.Button(act, text="拆卖比价", command=self._set_compare, state="disabled")
         self.set_btn.pack(side="left", padx=6)
+        ttk.Button(act, text="📈 走势", command=self._price_show_trend).pack(side="left", padx=(0, 6))
         tk.Label(act, text="监控每 2 分钟自动查；达标 → 托盘气泡 + 提示音",
-                 bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(side="left", padx=6)
+                 bg=TH["bg"], fg=TH["muted"], font=("Microsoft YaHei UI", 8)).pack(side="left", padx=6)
         # 卖单
         tk.Label(self.price_inner, text="卖单列表（游戏中优先）· 点「联系卖家」复制官方格式私聊（/w 玩家名 …，含应用名）",
-                 bg="#f5f6f8", fg="#374151",
+                 bg=TH["bg"], fg=TH["fg2"],
                  font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", pady=(4, 0))
         self.price_orders_inner = ttk.Frame(self.price_inner)
         self.price_orders_inner.pack(fill="x", pady=(1, 4))
@@ -2881,8 +3625,40 @@ class App:
         self.wiki_inner = ttk.Frame(self.price_inner)
         self.wiki_inner.pack(fill="x")
         tk.Label(self.wiki_inner, text="输入物品名开始查询：价格 + 获取方式（百科）",
-                 bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
-        return f
+                 bg=TH["bg"], fg=TH["muted"], font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+        return outer
+
+    def _ba_style(self):
+        """百科子页（查价 / 对照表）：素色文字切换（无底色块；选中 = 金棕字加粗）"""
+        try:
+            on = {"bg": TH["bg"], "fg": TH["accent_mid"], "activebackground": TH["hover"],
+                  "activeforeground": TH["accent_hi"], "font": ("Microsoft YaHei UI", 10, "bold")}
+            off = {"bg": TH["bg"], "fg": TH["muted"], "activebackground": TH["hover"],
+                   "activeforeground": TH["accent_hi"], "font": ("Microsoft YaHei UI", 10)}
+            if self._ba_mode == "price":
+                self.ba_price_btn.config(**on)
+                self.ba_check_btn.config(**off)
+                self._ba_hint.config(text="查价 + 获取方式 + 遗物查询（↑↓ 选候选，回车确认）")
+            else:
+                self.ba_price_btn.config(**off)
+                self.ba_check_btn.config(**on)
+                self._ba_hint.config(text="维护对照清单 → 截图 / 选图 → 自动标出已入库 / 未入库")
+        except Exception:
+            pass
+
+    def _ba_switch(self, mode):
+        """百科页内切换：price（查价·百科）/ check（对照表）"""
+        self._ba_mode = mode
+        try:
+            if mode == "check":
+                self.ba_price_frame.pack_forget()
+                self.ba_check_frame.pack(fill="both", expand=True)
+            else:
+                self.ba_check_frame.pack_forget()
+                self.ba_price_frame.pack(fill="both", expand=True)
+            self._ba_style()
+        except Exception:
+            pass
 
     def _on_price_typing(self, e):
         if e.keysym in ("Return", "Up", "Down", "Escape", "Tab"):
@@ -2992,7 +3768,7 @@ class App:
             if selected is None:
                 b_all.configure(style="Accent.TButton")
             ttk.Label(self.rank_frame, text="默认 0 级；点数字只看该等级（满级=10/5）",
-                      foreground="#9ca3af",
+                      foreground=TH["muted"],
                       font=("Microsoft YaHei UI", 8)).grid(row=row_i, column=1 + per_row + 1,
                                                            sticky="w", padx=6)
             row_i += (idx_all + 1 + per_row - 1) // per_row
@@ -3012,7 +3788,7 @@ class App:
             for ss, b in sbtns:
                 if ss == sel_sub:
                     b.configure(style="Accent.TButton")
-            ttk.Label(self.rank_frame, text="默认第一个（遗物=完好）", foreground="#9ca3af",
+            ttk.Label(self.rank_frame, text="默认第一个（遗物=完好）", foreground=TH["muted"],
                       font=("Microsoft YaHei UI", 8)).grid(row=row_i, column=1 + len(subtypes),
                                                            sticky="w", padx=6)
 
@@ -3058,14 +3834,14 @@ class App:
 
         def v(x):
             return f"{x}p" if x is not None else "无"
-        c["name"].config(text=disp + rtxt, fg="#1f2937")
+        c["name"].config(text=disp + rtxt, fg=TH["fg"])
         c["src"].config(text=f"{info.get('basis', '')}（{info.get('n_basis', 0)} 个）")
         c["cnt"].config(text=str(info.get("n_sell", 0)))
-        c["min"].config(text=v(info.get("min_sell")), fg="#16a34a")
+        c["min"].config(text=v(info.get("min_sell")), fg=TH["ok"])
         c["avg"].config(text=v(info.get("avg_sell")))
         c["max"].config(text=v(info.get("max_sell")))
         mn = info.get("min_sell")
-        c["sug"].config(text=f"{max(1, mn - 1)}p" if mn else "—", fg="#16a34a")
+        c["sug"].config(text=f"{max(1, mn - 1)}p" if mn else "—", fg=TH["ok"])
         c["buy"].config(text=v(info.get("min_buy")))
         _tip = "建议上架 = 最低价 - 1"
         try:
@@ -3111,9 +3887,9 @@ class App:
         except Exception:
             pass
         c = self._price_cells
-        c["name"].config(text=msg, fg="#dc2626")
+        c["name"].config(text=msg, fg=TH["danger"])
         for k in ("src", "cnt", "min", "avg", "max", "sug", "buy"):
-            c[k].config(text="—", fg="#1f2937")
+            c[k].config(text="—", fg=TH["fg"])
         if sug:
             c["tip"].config(text="试试：" + "、".join(x[1] for x in sug[:4]))
         else:
@@ -3231,7 +4007,7 @@ class App:
         # 联想候选（默认隐藏）
         self.list_suggest_frame = ttk.Frame(f)
         self.list_suggest_list = tk.Listbox(self.list_suggest_frame, height=6,
-                                            selectbackground="#1d6fa5", selectforeground="#ffffff",
+                                            selectbackground=TH["accent_deep"], selectforeground=TH["sel_fg"],
                                             font=("Microsoft YaHei UI", 9),
                                             activestyle="none", exportselection=False)
         self.list_suggest_list.pack(fill="x", padx=10)
@@ -3242,11 +4018,11 @@ class App:
         self._list_cands = []
         self._list_suggest_val = None
         # 价格参考
-        self.list_ref_label = tk.Label(f, text="价格参考（游戏中 / 在线 / 离线）", bg="#f5f6f8",
-                                       fg="#374151", font=("Microsoft YaHei UI", 9, "bold"))
+        self.list_ref_label = tk.Label(f, text="价格参考（游戏中 / 在线 / 离线）", bg=TH["bg"],
+                                       fg=TH["fg2"], font=("Microsoft YaHei UI", 9, "bold"))
         self.list_ref_label.pack(anchor="w", padx=10, pady=(6, 0))
         self.list_ref = tk.Text(f, height=6, font=("Microsoft YaHei UI", 9), state="disabled",
-                                bg="#ffffff", bd=1, relief="solid")
+                                bg=TH["card"], bd=1, relief="solid")
         self.list_ref.pack(fill="x", padx=10)
 
         def hint(s):
@@ -3285,14 +4061,14 @@ class App:
         self.list_subtype_cb.pack(side="left")
         self.list_subtype_cb.bind("<<ComboboxSelected>>", lambda e: self._refresh_list_ref())
         ttk.Label(rrow, text="（mod/赋能选等级；遗物/裂罅等选类型；普通物品不用管）",
-                  foreground="#9ca3af",
+                  foreground=TH["muted"],
                   font=("Microsoft YaHei UI", 8)).pack(side="left", padx=8)
         self.list_submit_btn = ttk.Button(f, text="上架", command=self.do_list,
                                           style="Accent.TButton")
         self.list_submit_btn.pack(anchor="w", padx=10, pady=10)
         ttk.Label(f, text="说明：上架 / 求购都走 API 自动完成（需已登录令牌，点右上角「登录 / 刷新令牌」直接输账号密码登录）；"
                           "求购 = 挂你想收的价格和数量，等别人卖给你。",
-                  foreground="#888").pack(anchor="w", padx=10)
+                  foreground=TH["muted"]).pack(anchor="w", padx=10)
         return f
 
     def _on_list_side_change(self):
@@ -3488,7 +4264,7 @@ class App:
         f = ttk.Frame(parent)
         # ===== ① 自动跟价 =====
         tk.Label(f, text="⚙ 自动跟价：把所有「出售」订单，按「游戏中最低价 −1」自动改价（保持最好卖）；求购单默认不动（可勾选一起跟）。",
-                 bg="#f5f6f8", fg="#1f2937", font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", padx=10, pady=(8, 2))
+                 bg=TH["bg"], fg=TH["fg"], font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", padx=10, pady=(8, 2))
         row = ttk.Frame(f); row.pack(anchor="w", padx=10, pady=2)
         ttk.Label(row, text="改价间隔：").pack(side="left")
         _iv = int(self.settings.get("interval_minutes", 5) or 5)
@@ -3505,21 +4281,21 @@ class App:
         self.auto_btn = ttk.Button(row_b, text="开启自动跟价", command=self.toggle_auto, style="Accent.TButton")
         self.auto_btn.pack(side="left")
         self.auto_state = tk.StringVar(value="未开启")
-        ttk.Label(row_b, textvariable=self.auto_state, foreground="#666").pack(side="left", padx=10)
+        ttk.Label(row_b, textvariable=self.auto_state, foreground=TH["muted2"]).pack(side="left", padx=10)
         tk.Label(f, text="合规提示：官方 API ≤3 次/秒、拍卖 ≤10 次/分钟；跟价间隔最小 2 分钟并带随机抖动，别设太频繁（频繁改价也有被举报风险）。",
-                 bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=10, pady=(4, 0))
+                 bg=TH["bg"], fg=TH["muted"], font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=10, pady=(4, 0))
         self.interval_var.trace_add("write", lambda *a: self._save_interval())
         # ===== ② 目标价提醒 + 成交 / 下架记录（同一滚动区）=====
         ttk.Separator(f, orient="horizontal").pack(fill="x", padx=10, pady=(6, 4))
         bar = ttk.Frame(f); bar.pack(fill="x", padx=10, pady=(0, 2))
         ttk.Button(bar, text="刷新监控", command=self._refresh_watch_tab).pack(side="left")
         self.watch_state = tk.StringVar(value="")
-        ttk.Label(bar, textvariable=self.watch_state, foreground="#6b7280").pack(side="left", padx=8)
+        ttk.Label(bar, textvariable=self.watch_state, foreground=TH["muted2"]).pack(side="left", padx=8)
         ttk.Button(bar, text="导出成交 CSV", command=self._export_trades_csv).pack(side="right", padx=2)
-        tk.Label(f, text="② 目标价提醒：在「查价·百科」查到物品后点「☆ 加监控」；每 2 分钟自动查价，达标 → 托盘气泡 + 提示音；下面还有自动记录的成交 / 下架",
-                 bg="#f5f6f8", fg="#374151", font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=10)
+        tk.Label(f, text="② 目标价提醒：在「百科」查到物品后点「☆ 加监控」；每 2 分钟自动查价，达标 → 托盘气泡 + 提示音；下面还有自动记录的成交 / 下架",
+                 bg=TH["bg"], fg=TH["fg2"], font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=10)
         frame = ttk.Frame(f); frame.pack(fill="both", expand=True, padx=10, pady=(2, 8))
-        canvas = tk.Canvas(frame, highlightthickness=0, bg="#f5f6f8")
+        canvas = tk.Canvas(frame, highlightthickness=0, bg=TH["bg"])
         sb = ttk.Scrollbar(frame, orient="vertical", command=canvas.yview)
         self.watch_inner = ttk.Frame(canvas)
         self.watch_inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
@@ -3554,7 +4330,7 @@ class App:
         bar = ttk.Frame(f); bar.pack(fill="x", padx=10, pady=6)
         ttk.Button(bar, text="刷新我的订单", command=self.do_refresh_orders, style="Accent.TButton").pack(side="left")
         self.orders_state = tk.StringVar(value="点「刷新我的订单」查看")
-        ttk.Label(bar, textvariable=self.orders_state, foreground="#666").pack(side="left", padx=8)
+        ttk.Label(bar, textvariable=self.orders_state, foreground=TH["muted2"]).pack(side="left", padx=8)
         ttk.Button(bar, text="全选", width=5, command=lambda: self._orders_select(True)).pack(side="left", padx=(4, 2))
         ttk.Button(bar, text="全不选", width=6, command=lambda: self._orders_select(False)).pack(side="left", padx=2)
         ttk.Button(bar, text="删除所选", width=8, command=self._orders_batch_delete).pack(side="left", padx=(8, 2))
@@ -3591,12 +4367,12 @@ class App:
         ttk.Button(shot_row, text="📷 截图识别", command=self.do_riven_shot).pack(side="left")
         ttk.Button(shot_row, text="📋 从剪贴板", command=self.do_riven_clip).pack(side="left", padx=6)
         ttk.Button(shot_row, text="📁 选图片", command=self.do_riven_file).pack(side="left")
-        tk.Label(shot_row, text="（截图 → 自动填词条 → 自动查价 + 分析）", bg="#f5f6f8",
-                 fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(side="left", padx=8)
+        tk.Label(shot_row, text="（截图 → 自动填词条 → 自动查价 + 分析）", bg=TH["bg"],
+                 fg=TH["muted"], font=("Microsoft YaHei UI", 8)).pack(side="left", padx=8)
         self.riven_state = tk.StringVar(
             value="输入武器名 → 点「🔍 查价 / 分析」：不选词条 = 看该武器全部紫卡在售（最低价优先）；选了词条 = 评分/参考价 + 拍卖；点「⭐ 推荐词条」自动填热门词条")
         self.ra_state = self.riven_state          # 分析逻辑沿用 ra_state，指向同一个状态栏
-        self.riven_state_lbl = tk.Label(f, textvariable=self.riven_state, bg="#f5f6f8", fg="#9ca3af",
+        self.riven_state_lbl = tk.Label(f, textvariable=self.riven_state, bg=TH["bg"], fg=TH["muted"],
                                         font=("Microsoft YaHei UI", 9), anchor="w", justify="left")
         self.riven_state_lbl.pack(anchor="w", padx=10)
         try:
@@ -3643,13 +4419,13 @@ class App:
         self.riven_no_neg = tk.BooleanVar(value=False)
         ttk.Checkbutton(nrow, text="只看无负面", variable=self.riven_no_neg).pack(side="left")
         tk.Label(nrow, text="（词条可直接打字：中文名 / 简称 暴伤·多重·攻速·触发·变焦… / 英文；「-」= 负面；数值只用于分析、可留空）",
-                 bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(side="left", padx=8)
+                 bg=TH["bg"], fg=TH["muted"], font=("Microsoft YaHei UI", 8)).pack(side="left", padx=8)
         # 结果区：一个滚动区 —— 上=评分/参考价分析，下=拍卖列表
-        outer = tk.Frame(f, bg="#ffffff", bd=1, relief="solid")
+        outer = tk.Frame(f, bg=TH["card"], bd=1, relief="solid")
         outer.pack(fill="both", expand=True, padx=10, pady=(6, 10))
-        rv_canvas = tk.Canvas(outer, highlightthickness=0, bg="#ffffff")
+        rv_canvas = tk.Canvas(outer, highlightthickness=0, bg=TH["card"])
         rv_sb = ttk.Scrollbar(outer, orient="vertical", command=rv_canvas.yview)
-        self.riven_result_frame = tk.Frame(rv_canvas, bg="#ffffff")
+        self.riven_result_frame = tk.Frame(rv_canvas, bg=TH["card"])
         self.riven_result_frame.bind(
             "<Configure>",
             lambda e: rv_canvas.configure(scrollregion=rv_canvas.bbox("all")))
@@ -3660,7 +4436,7 @@ class App:
         rv_sb.pack(side="right", fill="y")
         self._riven_canvas = rv_canvas
         # 分析区（顶部）
-        self.ra_result_frame = tk.Frame(self.riven_result_frame, bg="#ffffff")
+        self.ra_result_frame = tk.Frame(self.riven_result_frame, bg=TH["card"])
         self.ra_result_frame.pack(fill="x")
         self._ra_hint_lbl = tk.Label(
             self.ra_result_frame,
@@ -3668,7 +4444,7 @@ class App:
                  "· 不选词条 = 裸卡查价：该武器全部紫卡在售，按一口价从低到高（随便买一张自己洗 → 选这个）\n"
                  "· 选了词条（或点「⭐ 推荐词条」）= 评分 / 参考价 + 拍卖；没完全匹配会自动放宽（去负面 → 少词条 → 任意词条）并说明\n"
                  "· 「📢 求购话术」：复制收任意词条紫卡的话术，发游戏交易频道 / 群",
-            bg="#ffffff", fg="#9ca3af", justify="left",
+            bg=TH["card"], fg=TH["muted"], justify="left",
             font=("Microsoft YaHei UI", 9))
         self._ra_hint_lbl.grid(row=0, column=0, columnspan=3, sticky="w", padx=10, pady=10)
 
@@ -3684,15 +4460,15 @@ class App:
             pass
         self.ra_cols = []
         for i in range(3):
-            col = tk.Frame(self.ra_result_frame, bg="#ffffff")
+            col = tk.Frame(self.ra_result_frame, bg=TH["card"])
             col.grid(row=1, column=i, sticky="nsew", padx=10, pady=6)
             self.ra_result_frame.columnconfigure(i, weight=1)
             self.ra_cols.append(col)
         # 拍卖列表区（下面；有结果时才显示）
-        self.riven_list_area = tk.Frame(self.riven_result_frame, bg="#ffffff")
+        self.riven_list_area = tk.Frame(self.riven_result_frame, bg=TH["card"])
         self.riven_list_title = tk.Label(self.riven_list_area,
                                          text="🔨 拍卖列表（按价格从低到高，前 50 条，游戏中优先）",
-                                         bg="#ffffff", fg="#1f2937",
+                                         bg=TH["card"], fg=TH["fg"],
                                          font=("Microsoft YaHei UI", 10, "bold"))
         self.riven_list_title.pack(anchor="w", padx=10, pady=(8, 2))
         head = ttk.Frame(self.riven_list_area)
@@ -3872,8 +4648,8 @@ class App:
             for w in col.winfo_children():
                 w.destroy()
 
-        def put(col, text, color="#1f2937", bold=False, size=9, wrap=205):
-            tk.Label(col, text=text, bg="#ffffff", fg=color, anchor="w",
+        def put(col, text, color=TH["fg"], bold=False, size=9, wrap=205):
+            tk.Label(col, text=text, bg=TH["card"], fg=color, anchor="w",
                      justify="left", wraplength=wrap,
                      font=("Microsoft YaHei UI", size, "bold" if bold else "normal")).pack(anchor="w", pady=0)
 
@@ -3883,40 +4659,40 @@ class App:
         online = [a for a in direct if self._status_rank(a) <= 1]
         online_prices = sorted(float(a["buyout_price"]) for a in online)
         c0, c1, c2 = self.ra_cols
-        put(c0, "基本信息", "#6b7280", True)
+        put(c0, "基本信息", TH["muted2"], True)
         put(c0, f"武器：{zh_name}", bold=True, size=10)
         put(c0, f"类型：{TYPE_ZH.get(rtype, rtype)}")
-        put(c0, "模式：裸卡查价（不筛词条）", "#1d6fa5", True)
+        put(c0, "模式：裸卡查价（不筛词条）", TH["accent_soft"], True)
         put(c0, "不选任何词条直接查价 → 看该武器全部紫卡在售，按价格从低到高；词条不满意可以买回来自己洗",
-            "#6b7280", size=8)
+            TH["muted2"], size=8)
         capped = len(aucs) >= 100
-        put(c1, "在售行情（不筛词条）", "#6b7280", True)
+        put(c1, "在售行情（不筛词条）", TH["muted2"], True)
         put(c1, f"在售 {'100+' if capped else len(aucs)} 条（一口价 {len(direct)} 条{'，仅前100条' if capped else ''}）", bold=True, size=10)
         low_price = None
         if prices:
             low_price = prices[0]
-            put(c1, f"最低一口价：{prices[0]:g}p", "#16a34a", True, 13)
+            put(c1, f"最低一口价：{prices[0]:g}p", TH["ok"], True, 13)
             put(c1, f"在线/游戏中最低：{online_prices[0]:g}p" if online_prices
-                else "在线/游戏中最低：暂无（都是离线卖家）", "#374151")
-            put(c1, f"{'前100条中位价' if capped else '中位价'}：{prices[len(prices) // 2]:g}p · 最高：{prices[-1]:g}p", "#374151", size=8)
+                else "在线/游戏中最低：暂无（都是离线卖家）", TH["fg2"])
+            put(c1, f"{'前100条中位价' if capped else '中位价'}：{prices[len(prices) // 2]:g}p · 最高：{prices[-1]:g}p", TH["fg2"], size=8)
             low = [a for a in direct if float(a.get("buyout_price") or 0) == prices[0]]
             if low:
                 a0 = low[0]
                 ow = a0.get("owner") or {}
                 it0 = a0.get("item") or {}
                 put(c1, f"最低价卖家：{ow.get('ingame_name', '?')}（{self._st_zh(ow.get('status'))}）· {it0.get('name', '?')} 洗{it0.get('re_rolls', '?')}",
-                    "#6b7280", size=8)
+                    TH["muted2"], size=8)
         else:
-            put(c1, "暂无一口价在售", "#9ca3af")
-        put(c2, "怎么最便宜拿到一张", "#6b7280", True)
+            put(c1, "暂无一口价在售", TH["muted"])
+        put(c2, "怎么最便宜拿到一张", TH["muted2"], True)
         put(c2, "① 直接买最低价：下面列表第 1 条就是最低一口价（列表按价格从低到高，卖家后面带状态）→ 点「联系卖家」复制密语",
             size=9)
         put(c2, "② 想再压价 / 没合适的：点上方「📢 求购话术」→ 发游戏交易频道或群里收「任意词条、自己洗」", size=9)
         if low_price:
             put(c2, f"求购参考价：≈ {max(1, int(low_price * 0.8))}p（最低一口价 {low_price:g}p 的 8 折，急收可加价）",
-                "#374151", size=8)
+                TH["fg2"], size=8)
         put(c2, "⚠ warframe.market 紫卡只有卖家挂单（合约），官方没有紫卡求购单 → 求购只能游戏内频道 / 群里喊",
-            "#9ca3af", size=8)
+            TH["muted"], size=8)
         self._ra_last_state = "裸卡查价（不筛词条）"
 
     def _copy_riven_wtb(self):
@@ -4177,8 +4953,8 @@ class App:
         for i, t in enumerate(texts):
             wrap_this = bool(wrap_last and (not bold) and i == 3)
             kw = {"wraplength": 280, "justify": "left"} if wrap_this else {}
-            lbl = tk.Label(row, text=t, bg="#f5f6f8",
-                           fg="#6b7280" if bold else "#1f2937", font=font, anchor="w", **kw)
+            lbl = tk.Label(row, text=t, bg=TH["bg"],
+                           fg=TH["muted2"] if bold else TH["fg"], font=font, anchor="w", **kw)
             lbl.grid(row=0, column=i, sticky=("nw" if wrap_this else "w"), padx=(0, 6))
             row.columnconfigure(i, minsize=mins[i], weight=weights[i])
         return row
@@ -4244,8 +5020,8 @@ class App:
             if (not price_order) and rank != last_rank:
                 last_rank = rank
                 st = (owner.get("status") or "offline").lower()
-                tk.Label(self.riven_inner, text=self._status_label(st), bg="#f5f6f8",
-                         fg={"ingame": "#16a34a", "online": "#1d6fa5"}.get(st, "#9ca3af"),
+                tk.Label(self.riven_inner, text=self._status_label(st), bg=TH["bg"],
+                         fg={"ingame": TH["ok"], "online": TH["accent_soft"]}.get(st, TH["muted"]),
                          font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", pady=(5, 1))
             if a.get("is_direct_sell") and a.get("buyout_price"):
                 price = f"{a['buyout_price']}p 一口价"
@@ -4365,7 +5141,7 @@ class App:
         frame = ttk.Frame(parent)
         lb = tk.Listbox(frame, height=6, font=("Microsoft YaHei UI", 9),
                         activestyle="none", exportselection=False,
-                        selectbackground="#1d6fa5", selectforeground="#ffffff")
+                        selectbackground=TH["accent_deep"], selectforeground=TH["sel_fg"])
         lb.pack(fill="x", padx=10)
         st = {"cands": []}
 
@@ -4475,13 +5251,13 @@ class App:
         cb2.pack(side="left")
         cb2.bind("<<ComboboxSelected>>", self._combo_done)
         self.lich_ephem = tk.BooleanVar(value=False)
-        self.ephem_btn = tk.Button(bar, text="☐ 只看有幻纹", bd=0, bg="#f5f6f8", fg="#374151",
-                                   font=("Microsoft YaHei UI", 9), activebackground="#e5e7eb",
+        self.ephem_btn = tk.Button(bar, text="☐ 只看有幻纹", bd=0, bg=TH["bg"], fg=TH["fg2"],
+                                   font=("Microsoft YaHei UI", 9), activebackground=TH["border2"],
                                    cursor="hand2", command=self._toggle_ephem)
         self.ephem_btn.pack(side="left", padx=10)
         self.lich_state = tk.StringVar(value="输入武器名后搜索（打一半也行，如 布拉玛 / bramma）；"
                                             "信条/终幕武器的轮换兑换 → 已移到「商人」页（最上面两张卡）")
-        self.lich_state_lbl = tk.Label(f, textvariable=self.lich_state, bg="#f5f6f8", fg="#9ca3af",
+        self.lich_state_lbl = tk.Label(f, textvariable=self.lich_state, bg=TH["bg"], fg=TH["muted"],
                                        font=("Microsoft YaHei UI", 9), anchor="w", justify="left")
         self.lich_state_lbl.pack(anchor="w", padx=10)
         try:
@@ -4493,7 +5269,7 @@ class App:
         self.lich_head_frame.pack(fill="x", padx=10, pady=(4, 0))
         self._lich_head("auction")
         frame = ttk.Frame(f); frame.pack(fill="both", expand=True, padx=10, pady=(0, 8))
-        canvas = tk.Canvas(frame, highlightthickness=0, bg="#f5f6f8")
+        canvas = tk.Canvas(frame, highlightthickness=0, bg=TH["bg"])
         sb = ttk.Scrollbar(frame, orient="vertical", command=canvas.yview)
         self.lich_inner = ttk.Frame(canvas)
         self.lich_inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
@@ -4509,15 +5285,15 @@ class App:
         self.lich_ephem.set(v)
         self.ephem_btn.config(
             text="☑ 只看有幻纹" if v else "☐ 只看有幻纹",
-            fg="#1d6fa5" if v else "#374151")
+            fg=TH["accent_soft"] if v else TH["fg2"])
 
     def _lich_cols(self, row, texts, bold=False, mins=None, weights=None):
         font = ("Microsoft YaHei UI", 9, "bold") if bold else ("Microsoft YaHei UI", 9)
         mins = mins or [95, 170, 100, 70, 84]
         weights = weights or [0, 1, 1, 0, 0]
         for i, t in enumerate(texts):
-            lbl = tk.Label(row, text=t, bg="#f5f6f8",
-                           fg="#6b7280" if bold else "#1f2937", font=font, anchor="w")
+            lbl = tk.Label(row, text=t, bg=TH["bg"],
+                           fg=TH["muted2"] if bold else TH["fg"], font=font, anchor="w")
             lbl.grid(row=0, column=i, sticky="w")
             row.columnconfigure(i, minsize=mins[i], weight=weights[i])
         return row
@@ -4625,8 +5401,8 @@ class App:
             if rank != last_rank:
                 last_rank = rank
                 st = (owner.get("status") or "offline").lower()
-                tk.Label(self.lich_inner, text=self._status_label(st), bg="#f5f6f8",
-                         fg={"ingame": "#16a34a", "online": "#1d6fa5"}.get(st, "#9ca3af"),
+                tk.Label(self.lich_inner, text=self._status_label(st), bg=TH["bg"],
+                         fg={"ingame": TH["ok"], "online": TH["accent_soft"]}.get(st, TH["muted"]),
                          font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", pady=(5, 1))
             if a.get("is_direct_sell") and a.get("buyout_price"):
                 price = f"{a['buyout_price']}p 一口价"
@@ -4659,10 +5435,10 @@ class App:
         ttk.Button(bar, text="刷新", command=self.do_world_refresh,
                    style="Accent.TButton").pack(side="left")
         self.world_state = tk.StringVar(value="点「刷新」加载（来源：官方 worldState）")
-        tk.Label(bar, textvariable=self.world_state, bg="#f5f6f8", fg="#9ca3af",
+        tk.Label(bar, textvariable=self.world_state, bg=TH["bg"], fg=TH["muted"],
                  font=("Microsoft YaHei UI", 9)).pack(side="left", padx=10)
         frame = ttk.Frame(f); frame.pack(fill="both", expand=True, padx=10, pady=(4, 8))
-        canvas = tk.Canvas(frame, highlightthickness=0, bg="#f5f6f8")
+        canvas = tk.Canvas(frame, highlightthickness=0, bg=TH["bg"])
         sb = ttk.Scrollbar(frame, orient="vertical", command=canvas.yview)
         self.world_inner = ttk.Frame(canvas)
         self.world_inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
@@ -4686,8 +5462,8 @@ class App:
     ]
 
     # 赏金奖励稀有度颜色（普通 / 非普通 / 稀有 / 传说）
-    BOUNTY_RAR_COLOR = {"Common": "#6b7280", "Uncommon": "#1d6fa5",
-                        "Rare": "#d97706", "Legendary": "#dc2626"}
+    BOUNTY_RAR_COLOR = {"Common": TH["muted2"], "Uncommon": TH["accent_soft"],
+                        "Rare": TH["accent_dim"], "Legendary": TH["danger"]}
 
     def build_bounty_tab(self, parent):
         f = ttk.Frame(parent)
@@ -4696,7 +5472,7 @@ class App:
         ttk.Button(bar, text="刷新赏金", command=self.do_bounty_refresh,
                    style="Accent.TButton").pack(side="left")
         self.bounty_state = tk.StringVar(value="各世界赏金 · 任务类型 + 分阶段奖励（官方数据）")
-        tk.Label(bar, textvariable=self.bounty_state, bg="#f5f6f8", fg="#9ca3af",
+        tk.Label(bar, textvariable=self.bounty_state, bg=TH["bg"], fg=TH["muted"],
                  font=("Microsoft YaHei UI", 9)).pack(side="left", padx=10)
         # 世界切换按钮
         wbar = ttk.Frame(f)
@@ -4705,16 +5481,17 @@ class App:
         self.bounty_cur = tk.StringVar(value="cetus")
         for key, label in self.BOUNTY_WORLDS:
             b = tk.Button(wbar, text=label, bd=0, padx=12, pady=5,
-                          bg="#ffffff", fg="#374151", cursor="hand2",
+                          bg=TH["bg"], fg=TH["muted"], cursor="hand2",
                           font=("Microsoft YaHei UI", 10),
-                          activebackground="#e8f0f6",
+                          activebackground=TH["hover"], activeforeground=TH["accent_hi"],
+                          highlightthickness=0, relief="flat",
                           command=lambda k=key: self._select_bounty_world(k))
             b.pack(side="left", padx=(0, 4))
             self.bounty_world_btns[key] = b
         # 内容区
         frame = ttk.Frame(f)
         frame.pack(fill="both", expand=True, padx=10, pady=(0, 8))
-        canvas = tk.Canvas(frame, highlightthickness=0, bg="#f5f6f8")
+        canvas = tk.Canvas(frame, highlightthickness=0, bg=TH["bg"])
         sb = ttk.Scrollbar(frame, orient="vertical", command=canvas.yview)
         self.bounty_inner = ttk.Frame(canvas)
         self.bounty_inner.bind("<Configure>",
@@ -4736,9 +5513,11 @@ class App:
         self.bounty_cur.set(key)
         for k, b in self.bounty_world_btns.items():
             if k == key:
-                b.configure(bg="#1d6fa5", fg="#ffffff", activebackground="#155e86")
+                b.configure(bg=TH["bg"], fg=TH["accent_mid"], activebackground=TH["hover"],
+                            activeforeground=TH["accent_hi"], font=("Microsoft YaHei UI", 10, "bold"))
             else:
-                b.configure(bg="#ffffff", fg="#374151", activebackground="#e8f0f6")
+                b.configure(bg=TH["bg"], fg=TH["muted"], activebackground=TH["hover"],
+                            activeforeground=TH["accent_hi"], font=("Microsoft YaHei UI", 10))
         if self._bounty_data:
             self._render_bounty_world()
 
@@ -4760,8 +5539,8 @@ class App:
             self.bounty_state.set("加载失败")
             for w in self.bounty_inner.winfo_children():
                 w.destroy()
-            tk.Label(self.bounty_inner, text="加载失败：" + d["error"], bg="#f5f6f8",
-                     fg="#dc2626", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+            tk.Label(self.bounty_inner, text="加载失败：" + d["error"], bg=TH["bg"],
+                     fg=TH["danger"], font=("Microsoft YaHei UI", 9)).pack(anchor="w")
             return
         import time as _t
         self.bounty_state.set("已更新 " + _t.strftime("%H:%M:%S") + "（点上面按钮切换世界 · 轮换倒计时实时）")
@@ -4797,20 +5576,20 @@ class App:
         key = self.bounty_cur.get()
         world = next((w for w in worlds if w.get("key") == key), None)
         if not world:
-            tk.Label(self.bounty_inner, text="暂无数据", bg="#f5f6f8", fg="#9ca3af",
+            tk.Label(self.bounty_inner, text="暂无数据", bg=TH["bg"], fg=TH["muted"],
                      font=("Microsoft YaHei UI", 9)).pack(anchor="w")
             return
         # 标题行
-        head = tk.Frame(self.bounty_inner, bg="#f5f6f8")
+        head = tk.Frame(self.bounty_inner, bg=TH["bg"])
         head.pack(fill="x", padx=2, pady=(2, 6))
-        tk.Label(head, text=world.get("name") or key, bg="#f5f6f8", fg="#1f2937",
+        tk.Label(head, text=world.get("name") or key, bg=TH["bg"], fg=TH["fg"],
                  font=("Microsoft YaHei UI", 12, "bold")).pack(side="left")
-        tk.Label(head, text=f"  轮换剩余 {world.get('left', '-')}", bg="#f5f6f8",
-                 fg="#dc2626", font=("Microsoft YaHei UI", 9)).pack(side="left")
+        tk.Label(head, text=f"  轮换剩余 {world.get('left', '-')}", bg=TH["bg"],
+                 fg=TH["danger"], font=("Microsoft YaHei UI", 9)).pack(side="left")
         if not world.get("has_data"):
             tk.Label(self.bounty_inner,
                      text="该世界赏金数据暂未收录（等官方掉落表更新后自动显示）",
-                     bg="#f5f6f8", fg="#9ca3af",
+                     bg=TH["bg"], fg=TH["muted"],
                      font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=4, pady=8)
             return
         tts_w = world.get("task_types") or []
@@ -4819,18 +5598,18 @@ class App:
         if hubs:
             ti = world.get("tier_info") or {}
             # 档位表卡片
-            tiercard = tk.Frame(self.bounty_inner, bg="#ffffff", highlightthickness=1,
-                                highlightbackground="#e5e7eb")
+            tiercard = tk.Frame(self.bounty_inner, bg=TH["card"], highlightthickness=1,
+                                highlightbackground=TH["border2"])
             tiercard.pack(fill="x", pady=4, padx=2)
-            tk.Label(tiercard, text="赏金档位（普通 / 钢铁之路）", bg="#ffffff",
-                     fg="#1f2937", font=("Microsoft YaHei UI", 10, "bold")).pack(
+            tk.Label(tiercard, text="赏金档位（普通 / 钢铁之路）", bg=TH["card"],
+                     fg=TH["fg"], font=("Microsoft YaHei UI", 10, "bold")).pack(
                 anchor="w", padx=10, pady=(7, 4))
-            tgrid = tk.Frame(tiercard, bg="#ffffff")
+            tgrid = tk.Frame(tiercard, bg=TH["card"])
             tgrid.pack(fill="x", padx=10, pady=(0, 8))
             for c in range(4):
                 tgrid.columnconfigure(c, weight=1)
             for c, h in enumerate(["档位", "普通等级", "普通声望", "钢铁等级", "钢铁声望"]):
-                tk.Label(tgrid, text=h, bg="#f3f4f6", fg="#6b7280",
+                tk.Label(tgrid, text=h, bg=TH["subtle"], fg=TH["muted2"],
                          font=("Microsoft YaHei UI", 8, "bold")).grid(
                     row=0, column=c, sticky="nsew", padx=1, pady=1)
             lv = ti.get("levels") or []
@@ -4844,53 +5623,53 @@ class App:
                         slv[i] if i < len(slv) else "-",
                         sst[i] if i < len(sst) else "-"]
                 for c, v in enumerate(vals):
-                    tk.Label(tgrid, text=v, bg="#ffffff", fg="#374151",
+                    tk.Label(tgrid, text=v, bg=TH["card"], fg=TH["fg2"],
                              font=("Microsoft YaHei UI", 8)).grid(
                         row=i + 1, column=c, sticky="nsew", padx=1, pady=1)
             # 三个区域卡片
             for hub in hubs:
-                card = tk.Frame(self.bounty_inner, bg="#ffffff", highlightthickness=1,
-                                highlightbackground="#e5e7eb")
+                card = tk.Frame(self.bounty_inner, bg=TH["card"], highlightthickness=1,
+                                highlightbackground=TH["border2"])
                 card.pack(fill="x", pady=4, padx=2)
-                hd = tk.Frame(card, bg="#ffffff")
+                hd = tk.Frame(card, bg=TH["card"])
                 hd.pack(fill="x", padx=10, pady=(7, 3))
-                tk.Label(hd, text=hub.get("name") or "?", bg="#ffffff", fg="#1f2937",
+                tk.Label(hd, text=hub.get("name") or "?", bg=TH["card"], fg=TH["fg"],
                          font=("Microsoft YaHei UI", 10, "bold")).pack(side="left")
-                tk.Label(hd, text=f"  赏金发布：{hub.get('giver') or '?'}", bg="#ffffff",
-                         fg="#6b7280", font=("Microsoft YaHei UI", 8)).pack(side="left")
-                tk.Label(hd, text=f"奖励：{hub.get('reward') or '?'}  ", bg="#ffffff",
-                         fg="#dc2626", font=("Microsoft YaHei UI", 9, "bold")).pack(side="right")
-                mrow = tk.Frame(card, bg="#ffffff")
+                tk.Label(hd, text=f"  赏金发布：{hub.get('giver') or '?'}", bg=TH["card"],
+                         fg=TH["muted2"], font=("Microsoft YaHei UI", 8)).pack(side="left")
+                tk.Label(hd, text=f"奖励：{hub.get('reward') or '?'}  ", bg=TH["card"],
+                         fg=TH["danger"], font=("Microsoft YaHei UI", 9, "bold")).pack(side="right")
+                mrow = tk.Frame(card, bg=TH["card"])
                 mrow.pack(fill="x", padx=10, pady=(0, 8))
-                tk.Label(mrow, text="任务类型：", bg="#ffffff", fg="#6b7280",
+                tk.Label(mrow, text="任务类型：", bg=TH["card"], fg=TH["muted2"],
                          font=("Microsoft YaHei UI", 8, "bold")).pack(side="left")
                 ms = hub.get("missions") or []
                 for i, m in enumerate(ms):
-                    tk.Label(mrow, text=f" {m} ", bg="#e8f0f6", fg="#1d6fa5",
+                    tk.Label(mrow, text=f" {m} ", bg=TH["elev"], fg=TH["accent_soft"],
                              font=("Microsoft YaHei UI", 9, "bold"), padx=3, pady=2).pack(side="left", padx=(0, 4))
             note = world.get("note") or ""
             if note:
-                tk.Label(self.bounty_inner, text="※ " + note, bg="#f5f6f8", fg="#9ca3af",
+                tk.Label(self.bounty_inner, text="※ " + note, bg=TH["bg"], fg=TH["muted"],
                          font=("Microsoft YaHei UI", 8), wraplength=700,
                          justify="left").pack(anchor="w", padx=6, pady=(2, 0))
             return
         jobs = world.get("jobs") or []
         if not jobs:
-            tk.Label(self.bounty_inner, text="当前没有赏金任务", bg="#f5f6f8",
-                     fg="#9ca3af", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+            tk.Label(self.bounty_inner, text="当前没有赏金任务", bg=TH["bg"],
+                     fg=TH["muted"], font=("Microsoft YaHei UI", 9)).pack(anchor="w")
             return
         # 图例：稀有度颜色 + 掉率/期望说明
-        legend = tk.Frame(self.bounty_inner, bg="#f5f6f8")
+        legend = tk.Frame(self.bounty_inner, bg=TH["bg"])
         legend.pack(fill="x", padx=4, pady=(0, 3))
-        tk.Label(legend, text="奖励颜色 = 稀有度：", bg="#f5f6f8", fg="#6b7280",
+        tk.Label(legend, text="奖励颜色 = 稀有度：", bg=TH["bg"], fg=TH["muted2"],
                  font=("Microsoft YaHei UI", 8)).pack(side="left")
         for rk in ("Common", "Uncommon", "Rare", "Legendary"):
-            tk.Label(legend, text="● " + bounty.RARITY_ZH.get(rk, rk), bg="#f5f6f8",
-                     fg=self.BOUNTY_RAR_COLOR.get(rk, "#6b7280"),
+            tk.Label(legend, text="● " + bounty.RARITY_ZH.get(rk, rk), bg=TH["bg"],
+                     fg=self.BOUNTY_RAR_COLOR.get(rk, TH["muted2"]),
                      font=("Microsoft YaHei UI", 8, "bold")).pack(side="left", padx=(0, 6))
         tk.Label(legend, text="  ｜ % = 该阶段内掉率（每阶段合计 100%）· 期望次数 ≈ 100 ÷ 概率（如 7.52% ≈ 13.3 次出一件）",
-                 bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(side="left")
-        ROT_COLOR = {"A": "#dc2626", "B": "#1d6fa5", "C": "#16a34a"}
+                 bg=TH["bg"], fg=TH["muted"], font=("Microsoft YaHei UI", 8)).pack(side="left")
+        ROT_COLOR = {"A": TH["danger"], "B": TH["accent_soft"], "C": TH["ok"]}
         open_set = getattr(self, "_bounty_all_open", set())
 
         def _render_rewards(parent, rewards):
@@ -4905,101 +5684,102 @@ class App:
                     total = sum(float(x.get("p") or 0) for x in arr)
                 except Exception:
                     total = 0
-                sbar = tk.Frame(parent, bg="#f3f4f6")
+                sbar = tk.Frame(parent, bg=TH["subtle"])
                 sbar.pack(fill="x", padx=10, pady=(4, 0))
-                tk.Label(sbar, text=f" {bounty.stage_zh(st)} ", bg="#f3f4f6", fg="#1f2937",
+                tk.Label(sbar, text=f" {bounty.stage_zh(st)} ", bg=TH["subtle"], fg=TH["fg"],
                          font=("Microsoft YaHei UI", 9, "bold")).pack(side="left", pady=2)
                 tk.Label(sbar, text=f"{len(arr)} 项 · 掉率合计 {total:.0f}% · 单项期望 ≈ 100 ÷ 概率 次",
-                         bg="#f3f4f6", fg="#6b7280",
+                         bg=TH["subtle"], fg=TH["muted2"],
                          font=("Microsoft YaHei UI", 8)).pack(side="left", padx=(8, 0))
-                grid = tk.Frame(parent, bg="#ffffff")
+                grid = tk.Frame(parent, bg=TH["card"])
                 grid.pack(fill="x", padx=8, pady=(2, 4))
                 for c in range(3):
                     grid.columnconfigure(c, weight=1, uniform="bounty")
                 for k2, it in enumerate(arr):
                     nm = it.get("n") or "?"
                     p2 = it.get("p")
-                    rcol = self.BOUNTY_RAR_COLOR.get(it.get("r") or "", "#6b7280")
-                    cell = tk.Frame(grid, bg="#f9fafb")
+                    rcol = self.BOUNTY_RAR_COLOR.get(it.get("r") or "", TH["muted2"])
+                    cell = tk.Frame(grid, bg=TH["card2"])
                     cell.grid(row=k2 // 3, column=k2 % 3, sticky="ew", padx=2, pady=2)
-                    tk.Label(cell, text="●", bg="#f9fafb", fg=rcol,
+                    tk.Label(cell, text="●", bg=TH["card2"], fg=rcol,
                              font=("Microsoft YaHei UI", 8)).pack(side="left", padx=(6, 2), pady=3)
-                    tk.Label(cell, text=nm, bg="#f9fafb", fg="#1f2937", anchor="w",
+                    tk.Label(cell, text=nm, bg=TH["card2"], fg=TH["fg"], anchor="w",
                              font=("Microsoft YaHei UI", 8)).pack(side="left", padx=(0, 2), pady=3)
                     if p2 is not None:
                         try:
                             ptxt = f"{float(p2):g}%"
                         except Exception:
                             ptxt = f"{p2}%"
-                        tk.Label(cell, text=ptxt, bg="#f9fafb", fg=rcol,
+                        tk.Label(cell, text=ptxt, bg=TH["card2"], fg=rcol,
                                  font=("Microsoft YaHei UI", 8, "bold")).pack(side="right", padx=(2, 6))
 
         for ji, job in enumerate(jobs):
             # 每个赏金（任务）一个卡片：任务类型 + 当前轮次奖励 + [查看所有轮次奖励]
-            card = tk.Frame(self.bounty_inner, bg="#ffffff", highlightthickness=1,
-                            highlightbackground="#e5e7eb")
+            card = tk.Frame(self.bounty_inner, bg=TH["card"], highlightthickness=1,
+                            highlightbackground=TH["border2"])
             card.pack(fill="x", pady=4, padx=2)
-            hdr = tk.Frame(card, bg="#ffffff")
+            hdr = tk.Frame(card, bg=TH["card"])
             hdr.pack(fill="x", padx=10, pady=(8, 2))
             lv = job.get("levels") or "?"
             if key in ("zariman", "entrati_lab", "hex") and tts_w:
-                tk.Label(hdr, text="任务类型：", bg="#ffffff", fg="#6b7280",
+                tk.Label(hdr, text="任务类型：", bg=TH["card"], fg=TH["muted2"],
                          font=("Microsoft YaHei UI", 8)).pack(side="left")
                 for tt in tts_w:
-                    tk.Label(hdr, text=f" {tt} ", bg="#e8f0f6", fg="#1d6fa5",
+                    tk.Label(hdr, text=f" {tt} ", bg=TH["card"], fg=TH["accent"],
                              font=("Microsoft YaHei UI", 9, "bold"), padx=2, pady=1).pack(side="left", padx=(0, 3))
-                tk.Label(hdr, text=f" {lv} 级", bg="#ffffff", fg="#1f2937",
+                tk.Label(hdr, text=f" {lv} 级", bg=TH["card"], fg=TH["fg"],
                          font=("Microsoft YaHei UI", 11, "bold")).pack(side="left", padx=(4, 0))
             else:
                 jt_zh = job.get("job_type_zh") or "赏金"
-                tk.Label(hdr, text="任务类型：", bg="#ffffff", fg="#6b7280",
+                tk.Label(hdr, text="任务类型：", bg=TH["card"], fg=TH["muted2"],
                          font=("Microsoft YaHei UI", 8)).pack(side="left")
-                tk.Label(hdr, text=f" {jt_zh} ", bg="#1d6fa5", fg="#ffffff",
-                         font=("Microsoft YaHei UI", 10, "bold"), padx=4, pady=1).pack(side="left", padx=(2, 0))
-                tk.Label(hdr, text=f" {lv} 级", bg="#ffffff", fg="#1f2937",
+                tk.Label(hdr, text=f" {jt_zh} ", bg=TH["card"], fg=TH["accent"],
+                         font=("Microsoft YaHei UI", 10, "bold"), padx=2, pady=1).pack(side="left", padx=(2, 0))
+                tk.Label(hdr, text=f" {lv} 级", bg=TH["card"], fg=TH["fg"],
                          font=("Microsoft YaHei UI", 11, "bold")).pack(side="left", padx=(4, 0))
             rot = job.get("rotation")
             if rot:
-                tk.Label(hdr, text=f" {rot} 轮 ", bg=ROT_COLOR.get(rot, "#6b7280"),
-                         fg="#ffffff", font=("Microsoft YaHei UI", 8, "bold"),
-                         padx=4, pady=1).pack(side="left", padx=(8, 0))
+                tk.Label(hdr, text=f" {rot} 轮 ", bg=TH["card"],
+                         fg=ROT_COLOR.get(rot, TH["muted2"]),
+                         font=("Microsoft YaHei UI", 8, "bold"),
+                         padx=2, pady=1).pack(side="left", padx=(8, 0))
             else:
-                tk.Label(hdr, text=" 固定奖励 ", bg="#6b7280", fg="#ffffff",
+                tk.Label(hdr, text=" 固定奖励 ", bg=TH["card"], fg=TH["muted2"],
                          font=("Microsoft YaHei UI", 8, "bold"),
-                         padx=4, pady=1).pack(side="left", padx=(8, 0))
+                         padx=2, pady=1).pack(side="left", padx=(8, 0))
             if job.get("endless"):
-                tk.Label(hdr, text=" 无尽 ", bg="#d97706", fg="#ffffff",
+                tk.Label(hdr, text=" 无尽 ", bg=TH["card"], fg=TH["accent"],
                          font=("Microsoft YaHei UI", 8, "bold"),
-                         padx=4, pady=1).pack(side="left", padx=(6, 0))
+                         padx=2, pady=1).pack(side="left", padx=(6, 0))
             mst = job.get("mastery")
             if mst:
-                tk.Label(hdr, text=f"段位要求 {mst}", bg="#ffffff", fg="#6b7280",
+                tk.Label(hdr, text=f"段位要求 {mst}", bg=TH["card"], fg=TH["muted2"],
                          font=("Microsoft YaHei UI", 8)).pack(side="left", padx=(8, 0))
             xp = job.get("xp") or []
             if xp:
-                tk.Label(hdr, text="经验 +" + "/".join(str(x) for x in xp), bg="#ffffff",
-                         fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(side="left", padx=(8, 0))
+                tk.Label(hdr, text="经验 +" + "/".join(str(x) for x in xp), bg=TH["card"],
+                         fg=TH["muted"], font=("Microsoft YaHei UI", 8)).pack(side="left", padx=(8, 0))
             rewards = job.get("rewards") or []
             all_rot = job.get("all") or {}
             rot_keys = [rk for rk in ("A", "B", "C", "固定") if all_rot.get(rk)]
             groups0 = {}
             for it2 in rewards:
                 groups0.setdefault(it2.get("s") or "", []).append(it2)
-            tk.Label(hdr, text=f"共 {len(rewards)} 项奖励 · {len(groups0)} 个阶段", bg="#ffffff",
-                     fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(side="right")
+            tk.Label(hdr, text=f"共 {len(rewards)} 项奖励 · {len(groups0)} 个阶段", bg=TH["card"],
+                     fg=TH["muted"], font=("Microsoft YaHei UI", 8)).pack(side="right")
             if not rewards and not rot_keys:
-                tk.Label(card, text="奖励表未缓存", bg="#ffffff", fg="#9ca3af",
+                tk.Label(card, text="奖励表未缓存", bg=TH["card"], fg=TH["muted"],
                          font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=12, pady=(0, 6))
                 continue
             expanded = ((key, ji) in open_set)
             # ---- 副标题：当前轮次奖励 + 「查看所有轮次奖励」按钮（每个赏金独立展开，按 A/B/C 分轮次）----
-            sub = tk.Frame(card, bg="#ffffff")
+            sub = tk.Frame(card, bg=TH["card"])
             sub.pack(fill="x", padx=10, pady=(0, 2))
             if rot:
-                tk.Label(sub, text=f"当前轮次奖励：{rot} 轮", bg="#ffffff", fg="#374151",
+                tk.Label(sub, text=f"当前轮次奖励：{rot} 轮", bg=TH["card"], fg=TH["fg2"],
                          font=("Microsoft YaHei UI", 8, "bold")).pack(side="left")
             else:
-                tk.Label(sub, text="当前奖励：固定奖励池（该赏金无轮次）", bg="#ffffff", fg="#374151",
+                tk.Label(sub, text="当前奖励：固定奖励池（该赏金无轮次）", bg=TH["card"], fg=TH["fg2"],
                          font=("Microsoft YaHei UI", 8, "bold")).pack(side="left")
             if rot_keys:
                 if rot_keys == ["固定"]:
@@ -5012,7 +5792,7 @@ class App:
             if job.get("rotation_fallback"):
                 tk.Label(card,
                          text=f"⚠ 官方暂无 {rot or '该'} 轮掉落表：当前轮次显示的是该档位合并后的参考奖励（可能包含其他轮次，以游戏内为准）",
-                         bg="#ffffff", fg="#b45309", font=("Microsoft YaHei UI", 8),
+                         bg=TH["card"], fg=TH["accent_dim"], font=("Microsoft YaHei UI", 8),
                          anchor="w").pack(fill="x", padx=12, pady=(0, 2))
             if expanded and rot_keys:
                 # 所有轮次：按 A → B → C → 固定 分区；每个轮次内再按阶段分组
@@ -5020,29 +5800,29 @@ class App:
                     arr = all_rot.get(rk) or []
                     if not arr:
                         continue
-                    rbar = tk.Frame(card, bg="#eef3f8")
+                    rbar = tk.Frame(card, bg=TH["subtle"])
                     rbar.pack(fill="x", padx=8, pady=(5, 0))
                     if rk == "固定":
-                        rlbl, rc = "固定奖励（该赏金无轮次）", "#6b7280"
+                        rlbl, rc = "固定奖励（该赏金无轮次）", TH["muted2"]
                     else:
-                        rlbl, rc = f"{rk} 轮奖励", ROT_COLOR.get(rk, "#6b7280")
-                    tk.Label(rbar, text=f" {rlbl} ", bg=rc, fg="#ffffff",
-                             font=("Microsoft YaHei UI", 9, "bold"), padx=4, pady=1).pack(
+                        rlbl, rc = f"{rk} 轮奖励", ROT_COLOR.get(rk, TH["muted2"])
+                    tk.Label(rbar, text=f" {rlbl} ", bg=TH["subtle"], fg=rc,
+                             font=("Microsoft YaHei UI", 9, "bold"), padx=2, pady=1).pack(
                         side="left", padx=(2, 6), pady=3)
                     if rk == rot:
-                        tk.Label(rbar, text="← 当前轮次", bg="#eef3f8", fg="#dc2626",
+                        tk.Label(rbar, text="← 当前轮次", bg=TH["subtle"], fg=TH["danger"],
                                  font=("Microsoft YaHei UI", 8, "bold")).pack(side="left")
                     gs = {}
                     for it3 in arr:
                         gs.setdefault(it3.get("s") or "", []).append(it3)
-                    tk.Label(rbar, text=f"共 {len(arr)} 项 · {len(gs)} 个阶段", bg="#eef3f8", fg="#6b7280",
+                    tk.Label(rbar, text=f"共 {len(arr)} 项 · {len(gs)} 个阶段", bg=TH["subtle"], fg=TH["muted2"],
                              font=("Microsoft YaHei UI", 8)).pack(side="right", padx=(0, 4))
                     _render_rewards(card, arr)
             else:
                 if rewards:
                     _render_rewards(card, rewards)
                 else:
-                    tk.Label(card, text="该轮次奖励表未缓存", bg="#ffffff", fg="#9ca3af",
+                    tk.Label(card, text="该轮次奖励表未缓存", bg=TH["card"], fg=TH["muted"],
                              font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=12, pady=(0, 6))
 
     def do_world_refresh(self):
@@ -5061,63 +5841,63 @@ class App:
             w.destroy()
         if "error" in d:
             self.world_state.set("加载失败")
-            tk.Label(self.world_inner, text="加载失败：" + d["error"], bg="#f5f6f8",
-                     fg="#dc2626", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+            tk.Label(self.world_inner, text="加载失败：" + d["error"], bg=TH["bg"],
+                     fg=TH["danger"], font=("Microsoft YaHei UI", 9)).pack(anchor="w")
             return
         import time as _t
         self.world_state.set("更新于 " + _t.strftime("%H:%M:%S"))
 
-        grid = tk.Frame(self.world_inner, bg="#f5f6f8")
+        grid = tk.Frame(self.world_inner, bg=TH["bg"])
         grid.pack(fill="both", expand=True)
         grid.columnconfigure(0, weight=3)
         grid.columnconfigure(1, weight=2)
 
-        def card(title, accent="#1d6fa5", row=0, col=0, span=1):
-            outer = tk.Frame(grid, bg="#ffffff", highlightthickness=1,
-                             highlightbackground="#e5e7eb")
+        def card(title, accent=TH["accent_soft"], row=0, col=0, span=1):
+            outer = tk.Frame(grid, bg=TH["card"], highlightthickness=1,
+                             highlightbackground=TH["border2"])
             outer.grid(row=row, column=col, columnspan=span, sticky="nsew",
                        pady=4, padx=3)
-            head = tk.Frame(outer, bg="#ffffff")
+            head = tk.Frame(outer, bg=TH["card"])
             head.pack(fill="x", padx=12, pady=(6, 2))
-            tk.Label(head, text=title, bg="#ffffff", fg=accent,
+            tk.Label(head, text=title, bg=TH["card"], fg=accent,
                      font=("Microsoft YaHei UI", 10, "bold")).pack(side="left")
-            body = tk.Frame(outer, bg="#ffffff")
+            body = tk.Frame(outer, bg=TH["card"])
             body.pack(fill="both", expand=True, padx=12, pady=(0, 8))
             return body
 
-        def kv(body, k, v, vcolor="#1f2937"):
-            row = tk.Frame(body, bg="#ffffff")
+        def kv(body, k, v, vcolor=TH["fg"]):
+            row = tk.Frame(body, bg=TH["card"])
             row.pack(fill="x", pady=1)
-            tk.Label(row, text=k, bg="#ffffff", fg="#6b7280", width=7, anchor="w",
+            tk.Label(row, text=k, bg=TH["card"], fg=TH["muted2"], width=7, anchor="w",
                      font=("Microsoft YaHei UI", 9)).pack(side="left")
-            tk.Label(row, text=v, bg="#ffffff", fg=vcolor, anchor="w",
+            tk.Label(row, text=v, bg=TH["card"], fg=vcolor, anchor="w",
                      font=("Microsoft YaHei UI", 9)).pack(side="left")
 
         # 突击（左，宽）
         s = d.get("sortie")
-        b = card("⚔  突击" + (f"　剩余 {s['left']}" if s else ""), "#dc2626", 0, 0)
+        b = card("⚔  突击" + (f"　剩余 {s['left']}" if s else ""), TH["danger"], 0, 0)
         if s:
             kv(b, "BOSS", s["boss"])
             for i, m in enumerate(s["missions"], 1):
                 kv(b, f"任务{i}", m)
         else:
-            kv(b, "", "暂无突击", "#9ca3af")
+            kv(b, "", "暂无突击", TH["muted"])
 
         # 仲裁（右，窄）
         a = d.get("arbitration")
-        b = card("⚡  仲裁", "#f59e0b", 0, 1)
+        b = card("⚡  仲裁", TH["warn"], 0, 1)
         if a:
             kv(b, "任务", a["mission"])
-            kv(b, "剩余", a["left"], "#dc2626")
+            kv(b, "剩余", a["left"], TH["danger"])
         else:
-            kv(b, "", "官方数据未提供", "#9ca3af")
+            kv(b, "", "官方数据未提供", TH["muted"])
             tk.Label(b, text="官方 worldState 已移除仲裁字段，\n请在游戏内「世界状态」窗口查看",
-                     bg="#ffffff", fg="#9ca3af", anchor="w", justify="left",
+                     bg=TH["card"], fg=TH["muted"], anchor="w", justify="left",
                      font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(2, 0))
 
         # 虚空裂隙（全宽，两列排）
         fiss = d.get("fissures") or []
-        b = card(f"🌀  虚空裂隙（{len(fiss)} 个）", "#7c3aed", 1, 0, span=2)
+        b = card(f"🌀  虚空裂隙（{len(fiss)} 个）", TH["uni1"], 1, 0, span=2)
         groups = {}
         for fi in fiss:
             groups.setdefault(fi["tier"], []).append(fi)
@@ -5128,26 +5908,26 @@ class App:
             b.columnconfigure(1, weight=1)
             for i, tier in enumerate(tiers):
                 r, c = i // 2, i % 2
-                cell = tk.Frame(b, bg="#ffffff")
+                cell = tk.Frame(b, bg=TH["card"])
                 cell.grid(row=r, column=c, sticky="nw", padx=(0, 16), pady=(0, 4))
-                tk.Label(cell, text=f"{tier}（{len(groups[tier])}）", bg="#ffffff",
-                         fg="#7c3aed", anchor="w",
+                tk.Label(cell, text=f"{tier}（{len(groups[tier])}）", bg=TH["card"],
+                         fg=TH["uni1"], anchor="w",
                          font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w")
                 for fi in sorted(groups[tier], key=lambda x: not x.get("hard")):
                     place = fi.get("place") or "未知地点"
                     if fi.get("hard"):
                         line = f"【钢铁】{place}  {fi['mission']} · {fi['left']}"
-                        color = "#b45309"
+                        color = TH["accent_dim"]
                     else:
                         line = f"{place}  {fi['mission']} · {fi['left']}"
-                        color = "#374151"
-                    tk.Label(cell, text=line, bg="#ffffff", fg=color, anchor="w",
+                        color = TH["fg2"]
+                    tk.Label(cell, text=line, bg=TH["card"], fg=color, anchor="w",
                              font=("Microsoft YaHei UI", 9)).pack(anchor="w")
         else:
-            kv(b, "", "暂无裂隙", "#9ca3af")
+            kv(b, "", "暂无裂隙", TH["muted"])
 
         # 开放世界周期（左）
-        b = card("🌍  开放世界周期", "#0891b2", 2, 0)
+        b = card("🌍  开放世界周期", TH["uni2"], 2, 0)
         cyc = d.get("cycles") or {}
         rows = [("cetus", "地球·夜灵平野"), ("vallis", "金星·奥布山谷"),
                 ("cambion", "火卫二·魔胎之境")]
@@ -5157,24 +5937,24 @@ class App:
             if not v:
                 continue
             any_row = True
-            row = tk.Frame(b, bg="#ffffff")
+            row = tk.Frame(b, bg=TH["card"])
             row.pack(fill="x", pady=1)
-            tk.Label(row, text=label, bg="#ffffff", fg="#6b7280", width=16, anchor="w",
+            tk.Label(row, text=label, bg=TH["card"], fg=TH["muted2"], width=16, anchor="w",
                      font=("Microsoft YaHei UI", 9)).pack(side="left")
-            tk.Label(row, text=v["state"], bg="#ffffff", fg="#0891b2",
+            tk.Label(row, text=v["state"], bg=TH["card"], fg=TH["uni2"],
                      font=("Microsoft YaHei UI", 9, "bold")).pack(side="left")
-            tk.Label(row, text=f" · 剩余 {v['left']}", bg="#ffffff", fg="#374151",
+            tk.Label(row, text=f" · 剩余 {v['left']}", bg=TH["card"], fg=TH["fg2"],
                      font=("Microsoft YaHei UI", 9)).pack(side="left")
         if not any_row:
-            kv(b, "", "暂无周期数据", "#9ca3af")
+            kv(b, "", "暂无周期数据", TH["muted"])
 
         # 虚空商人 / 入侵（右）
-        b = card("🛒  虚空商人 / 入侵", "#059669", 2, 1)
+        b = card("🛒  虚空商人 / 入侵", TH["ok2"], 2, 1)
         vt = d.get("void_trader")
         if vt:
             kv(b, "虚空商人", f"{vt['status']}（剩余 {vt['left']}）")
         else:
-            kv(b, "虚空商人", "未出现", "#9ca3af")
+            kv(b, "虚空商人", "未出现", TH["muted"])
         kv(b, "入侵", f"当前 {d.get('invasion', 0)} 个")
 
     def _ra_row_clear(self, r):
@@ -5325,7 +6105,7 @@ class App:
         try:
             rating, rcolor, rtip, pct, rbase = api.riven_market_rating(pref or {})
         except Exception:
-            rating, rcolor, rtip, pct, rbase = ("未知", "#6b7280", "没有行情数据", None, None)
+            rating, rcolor, rtip, pct, rbase = ("未知", TH["muted2"], "没有行情数据", None, None)
         state = f"{zh_name} · 市场评级 {rating}"
         if pct is not None:
             state += f"（超过 {pct:.0f}% 在售）"
@@ -5352,14 +6132,14 @@ class App:
             for w in col.winfo_children():
                 w.destroy()
 
-        def put(col, text, color="#1f2937", bold=False, size=9, wrap=205):
-            tk.Label(col, text=text, bg="#ffffff", fg=color, anchor="w",
+        def put(col, text, color=TH["fg"], bold=False, size=9, wrap=205):
+            tk.Label(col, text=text, bg=TH["card"], fg=color, anchor="w",
                      justify="left", wraplength=wrap,
                      font=("Microsoft YaHei UI", size, "bold" if bold else "normal")
                      ).pack(anchor="w", pady=0)
 
         def head(col, text):
-            tk.Label(col, text=text, bg="#ffffff", fg="#1d6fa5", anchor="w",
+            tk.Label(col, text=text, bg=TH["card"], fg=TH["accent_soft"], anchor="w",
                      font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", pady=(3, 1))
 
         # ===== 第一列：基本信息 + 市场评级 =====
@@ -5372,18 +6152,18 @@ class App:
         head(c0, "市场评级（玩家买账程度）")
         put(c0, rating, rcolor, True, 16)
         if pct is not None:
-            put(c0, rtip, "#374151", size=8)
-            put(c0, f"参考价 {rbase}p", "#374151", size=8)
+            put(c0, rtip, TH["fg2"], size=8)
+            put(c0, f"参考价 {rbase}p", TH["fg2"], size=8)
         else:
-            put(c0, rtip, "#9ca3af", size=8)
+            put(c0, rtip, TH["muted"], size=8)
 
         # ===== 第二列：词条参考（辅助） =====
         c1 = self.ra_cols[1]
         head(c1, "词条参考（辅助，不决定评级）")
         for s2, txt, sc in res["detail"]:
-            color = "#16a34a" if sc > 0 else ("#dc2626" if sc < 0 else "#6b7280")
+            color = TH["ok"] if sc > 0 else (TH["danger"] if sc < 0 else TH["muted2"])
             put(c1, f"{amap.get(s2, s2)}：{txt}（{sc:+.1f}）", color)
-        put(c1, f"词条总分 {res['score']} · {res['rating']}", "#9ca3af", size=8)
+        put(c1, f"词条总分 {res['score']} · {res['rating']}", TH["muted"], size=8)
         head(c1, "热门正面词条")
         put(c1, "、".join(amap.get(p, p) for p in res["popular"]) or "—", size=8)
 
@@ -5398,29 +6178,29 @@ class App:
         if pref:
             basis = pref.get("basis")
             if basis == "exact":
-                put(c2, f"同武器+同词条+同负面（{pref['n']} 条）", "#6b7280", size=8)
+                put(c2, f"同武器+同词条+同负面（{pref['n']} 条）", TH["muted2"], size=8)
             elif basis == "pos_only":
-                put(c2, f"同武器+同词条，负面不同（{pref['n']} 条）", "#6b7280", size=8)
+                put(c2, f"同武器+同词条，负面不同（{pref['n']} 条）", TH["muted2"], size=8)
             else:
-                put(c2, f"无同词条，同武器相似紫卡（{pref['n']} 条）", "#6b7280", size=8)
+                put(c2, f"无同词条，同武器相似紫卡（{pref['n']} 条）", TH["muted2"], size=8)
             if pref.get("recommend"):
-                put(c2, f"推荐售价：{pref['recommend']}p", "#16a34a", True, 13)
+                put(c2, f"推荐售价：{pref['recommend']}p", TH["ok"], True, 13)
             if pref.get("n_direct"):
-                put(c2, f"在售区间：{pref['buyout_min']}p ~ {pref['buyout_max']}p", "#374151", size=8)
-                put(c2, f"中位价：{pref['buyout_med']}p", "#374151", size=8)
+                put(c2, f"在售区间：{pref['buyout_min']}p ~ {pref['buyout_max']}p", TH["fg2"], size=8)
+                put(c2, f"中位价：{pref['buyout_med']}p", TH["fg2"], size=8)
             if pref.get("weapon_med"):
                 put(c2, f"该武器紫卡中位价：{pref['weapon_med']}p（{pref.get('weapon_n', 0)} 条样本）",
-                    "#374151", size=8)
+                    TH["fg2"], size=8)
             if basis != "exact":
-                put(c2, "⚠ 无完全同词条，按相似行情估算", "#dc2626", size=8)
+                put(c2, "⚠ 无完全同词条，按相似行情估算", TH["danger"], size=8)
         else:
-            put(c2, "暂无该武器紫卡在售数据", "#9ca3af", size=8)
+            put(c2, "暂无该武器紫卡在售数据", TH["muted"], size=8)
         head(c2, "分析逻辑")
-        put(c2, "① 搜同武器紫卡在售行情（warframe.market 拍卖）", "#6b7280", size=8)
-        put(c2, "② 优先同正面+同负面词条，不够再放宽到同正面/同武器", "#6b7280", size=8)
-        put(c2, "③ 取一口价中位数作为这张卡的参考价", "#6b7280", size=8)
-        put(c2, "④ 看参考价超过该武器多少比例的在售紫卡 → 评级", "#6b7280", size=8)
-        put(c2, "⑤ ≥97% 顶级 / ≥85% 高端 / ≥60% 中上 / ≥30% 普通 / 其余冷门", "#6b7280", size=8)
+        put(c2, "① 搜同武器紫卡在售行情（warframe.market 拍卖）", TH["muted2"], size=8)
+        put(c2, "② 优先同正面+同负面词条，不够再放宽到同正面/同武器", TH["muted2"], size=8)
+        put(c2, "③ 取一口价中位数作为这张卡的参考价", TH["muted2"], size=8)
+        put(c2, "④ 看参考价超过该武器多少比例的在售紫卡 → 评级", TH["muted2"], size=8)
+        put(c2, "⑤ ≥97% 顶级 / ≥85% 高端 / ≥60% 中上 / ≥30% 普通 / 其余冷门", TH["muted2"], size=8)
 
     # ---------- 商人 ----------
     # ---------- 百科 ----------
@@ -5429,8 +6209,8 @@ class App:
         for w in self.wiki_inner.winfo_children():
             w.destroy()
         if not it:
-            tk.Label(self.wiki_inner, text="没找到这个物品的百科资料", bg="#f5f6f8",
-                     fg="#9ca3af", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+            tk.Label(self.wiki_inner, text="没找到这个物品的百科资料", bg=TH["bg"],
+                     fg=TH["muted"], font=("Microsoft YaHei UI", 9)).pack(anchor="w")
             return
         if it.get("is_relic"):
             self._render_relic(it.get("base"))
@@ -5445,33 +6225,33 @@ class App:
             self._render_relic(base)
             return
         # 标题
-        head = tk.Frame(self.wiki_inner, bg="#f5f6f8")
+        head = tk.Frame(self.wiki_inner, bg=TH["bg"])
         head.pack(fill="x", pady=(0, 4))
-        tk.Label(head, text=it.get("z") or it.get("n") or "?", bg="#f5f6f8",
-                 fg="#1f2937", font=("Microsoft YaHei UI", 13, "bold")).pack(anchor="w")
+        tk.Label(head, text=it.get("z") or it.get("n") or "?", bg=TH["bg"],
+                 fg=TH["fg"], font=("Microsoft YaHei UI", 13, "bold")).pack(anchor="w")
         cat = wikilib.cat_zh(it.get("c"))
         typ = it.get("t") or ""
         info = " · ".join(x for x in [cat, typ] if x)
-        tk.Label(head, text=info, bg="#f5f6f8", fg="#6b7280",
+        tk.Label(head, text=info, bg=TH["bg"], fg=TH["muted2"],
                  font=("Microsoft YaHei UI", 9)).pack(anchor="w")
 
         def section(title):
-            b = tk.Frame(self.wiki_inner, bg="#ffffff", highlightthickness=1,
-                         highlightbackground="#e5e7eb")
+            b = tk.Frame(self.wiki_inner, bg=TH["card"], highlightthickness=1,
+                         highlightbackground=TH["border2"])
             b.pack(fill="x", pady=3, padx=1)
-            tk.Label(b, text=title, bg="#ffffff", fg="#1d6fa5",
+            tk.Label(b, text=title, bg=TH["card"], fg=TH["accent_soft"],
                      font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", padx=10, pady=(5, 2))
-            body = tk.Frame(b, bg="#ffffff")
+            body = tk.Frame(b, bg=TH["card"])
             body.pack(fill="x", padx=10, pady=(0, 7))
             return body
 
         def kv(body, k, v):
-            row = tk.Frame(body, bg="#ffffff")
+            row = tk.Frame(body, bg=TH["card"])
             row.pack(fill="x")
             row.columnconfigure(1, weight=1)
-            tk.Label(row, text=k, bg="#ffffff", fg="#6b7280", width=8, anchor="w",
+            tk.Label(row, text=k, bg=TH["card"], fg=TH["muted2"], width=8, anchor="w",
                      font=("Microsoft YaHei UI", 9)).grid(row=0, column=0, sticky="w")
-            tk.Label(row, text=str(v), bg="#ffffff", fg="#1f2937", anchor="w", justify="left",
+            tk.Label(row, text=str(v), bg=TH["card"], fg=TH["fg"], anchor="w", justify="left",
                      wraplength=620, font=("Microsoft YaHei UI", 9)).grid(row=0, column=1, sticky="w")
 
         # 基本信息
@@ -5494,7 +6274,7 @@ class App:
         # 说明
         if it.get("d"):
             b3 = section("说明")
-            tk.Label(b3, text=it["d"], bg="#ffffff", fg="#374151", anchor="w",
+            tk.Label(b3, text=it["d"], bg=TH["card"], fg=TH["fg2"], anchor="w",
                      justify="left", wraplength=680,
                      font=("Microsoft YaHei UI", 9)).pack(anchor="w")
 
@@ -5512,51 +6292,51 @@ class App:
             has_out = True
             for en_item, lst in src_hits[:8]:
                 part = _en_part_zh(en_item, en_name)
-                tk.Label(b_out, text=f"【{part}】", bg="#ffffff", fg="#1f2937",
+                tk.Label(b_out, text=f"【{part}】", bg=TH["card"], fg=TH["fg"],
                          font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", pady=(2, 0))
                 for x in lst[:5]:
                     ch = x.get("chance")
                     line = f"  {x.get('src')}：{x.get('where')}" + (f"  {ch}%" if ch is not None else "")
-                    tk.Label(b_out, text=line, bg="#ffffff", fg="#374151", anchor="w",
+                    tk.Label(b_out, text=line, bg=TH["card"], fg=TH["fg2"], anchor="w",
                              justify="left", wraplength=640,
                              font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=(4, 0))
                 if len(lst) > 5:
-                    tk.Label(b_out, text=f"  …共 {len(lst)} 处", bg="#ffffff", fg="#9ca3af",
+                    tk.Label(b_out, text=f"  …共 {len(lst)} 处", bg=TH["card"], fg=TH["muted"],
                              font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=(4, 0))
         if _rel:
             has_out = True
-            tk.Label(b_out, text="【遗物来源】", bg="#ffffff", fg="#1f2937",
+            tk.Label(b_out, text="【遗物来源】", bg=TH["card"], fg=TH["fg"],
                      font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", pady=(3, 0))
             for rl in _rel[:8]:
-                row = tk.Frame(b_out, bg="#ffffff")
+                row = tk.Frame(b_out, bg=TH["card"])
                 row.pack(fill="x", pady=1)
                 row.columnconfigure(1, weight=1)
                 rar = {"Rare": "稀有", "Uncommon": "罕见", "Common": "常见"}.get(rl.get("rarity"), rl.get("rarity") or "")
-                tk.Label(row, text=rl["zh"], bg="#ffffff", fg="#1f2937", anchor="w",
+                tk.Label(row, text=rl["zh"], bg=TH["card"], fg=TH["fg"], anchor="w",
                          width=14, font=("Microsoft YaHei UI", 9, "bold")).grid(row=0, column=0, sticky="w")
                 info = f"{rar} {rl.get('chance')}%"
                 if rl.get("vaulted"):
                     info += " · 已绝版"
-                tk.Label(row, text=info, bg="#ffffff",
-                         fg="#dc2626" if rl.get("vaulted") else "#15803d", anchor="w",
+                tk.Label(row, text=info, bg=TH["card"],
+                         fg=TH["danger"] if rl.get("vaulted") else TH["ok"], anchor="w",
                          font=("Microsoft YaHei UI", 8)).grid(row=0, column=1, sticky="w")
                 if rl.get("where"):
                     w = rl["where"][0]
                     loc = _where_txt(w)
-                    tk.Label(row, text=loc, bg="#ffffff", fg="#6b7280", anchor="w",
+                    tk.Label(row, text=loc, bg=TH["card"], fg=TH["muted2"], anchor="w",
                              font=("Microsoft YaHei UI", 8)).grid(row=0, column=2, sticky="e")
             if len(_rel) > 8:
-                tk.Label(b_out, text=f"  …共 {len(_rel)} 个遗物", bg="#ffffff", fg="#9ca3af",
+                tk.Label(b_out, text=f"  …共 {len(_rel)} 个遗物", bg=TH["card"], fg=TH["muted"],
                          font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=(4, 0))
         if not _rel:
             _rparts = _relic_parts_for(en_name)
             if _rparts:
                 has_out = True
-                tk.Label(b_out, text="【遗物来源】", bg="#ffffff", fg="#1f2937",
+                tk.Label(b_out, text="【遗物来源】", bg=TH["card"], fg=TH["fg"],
                          font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", pady=(3, 0))
                 for en_item, lst in _rparts[:8]:
                     part = _en_part_zh(en_item, en_name)
-                    tk.Label(b_out, text=f"  {part}", bg="#ffffff", fg="#1f2937",
+                    tk.Label(b_out, text=f"  {part}", bg=TH["card"], fg=TH["fg"],
                              font=("Microsoft YaHei UI", 8, "bold")).pack(anchor="w", pady=(2, 0))
                     for rl in lst[:4]:
                         base = rl.get("relic")
@@ -5573,35 +6353,35 @@ class App:
                         if rec.get("where"):
                             w = rec["where"][0]
                             where = f"  · 如 {_where_txt(w)}"
-                        tk.Label(b_out, text=f"    {tag}{where}", bg="#ffffff", fg="#374151",
+                        tk.Label(b_out, text=f"    {tag}{where}", bg=TH["card"], fg=TH["fg2"],
                                  anchor="w", justify="left", wraplength=640,
                                  font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=(4, 0))
                     if len(lst) > 4:
-                        tk.Label(b_out, text=f"    …共 {len(lst)} 个遗物", bg="#ffffff",
-                                 fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=(4, 0))
+                        tk.Label(b_out, text=f"    …共 {len(lst)} 个遗物", bg=TH["card"],
+                                 fg=TH["muted"], font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=(4, 0))
         if dr:
             has_out = True
-            tk.Label(b_out, text="【其他掉落】", bg="#ffffff", fg="#1f2937",
+            tk.Label(b_out, text="【其他掉落】", bg=TH["card"], fg=TH["fg"],
                      font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", pady=(3, 0))
             for loc, ch in dr[:10]:
                 line = f"  {loc}" + (f"  {ch}%" if ch is not None else "")
-                row = tk.Frame(b_out, bg="#ffffff")
+                row = tk.Frame(b_out, bg=TH["card"])
                 row.pack(fill="x")
                 row.columnconfigure(0, weight=1)
-                tk.Label(row, text=line, bg="#ffffff", fg="#374151", anchor="w",
+                tk.Label(row, text=line, bg=TH["card"], fg=TH["fg2"], anchor="w",
                          justify="left", wraplength=620,
                          font=("Microsoft YaHei UI", 8)).grid(row=0, column=0, sticky="w")
         if it.get("mk"):
             has_out = True
-            tk.Label(b_out, text=f"【商城】游戏内商城可直接购买：{it['mk']} 白金", bg="#ffffff",
-                     fg="#374151", font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(3, 0))
+            tk.Label(b_out, text=f"【商城】游戏内商城可直接购买：{it['mk']} 白金", bg=TH["card"],
+                     fg=TH["fg2"], font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(3, 0))
         cp = it.get("cp") or []
         if cp:
             has_out = True
-            tk.Label(b_out, text="【制作材料】", bg="#ffffff", fg="#1f2937",
+            tk.Label(b_out, text="【制作材料】", bg=TH["card"], fg=TH["fg"],
                      font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", pady=(3, 0))
             parts = [f"{name} ×{cnt}" if cnt else name for name, cnt in cp]
-            tk.Label(b_out, text="  " + "、".join(parts), bg="#ffffff", fg="#374151",
+            tk.Label(b_out, text="  " + "、".join(parts), bg=TH["card"], fg=TH["fg2"],
                      anchor="w", justify="left", wraplength=640,
                      font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=(4, 0))
         if not has_out:
@@ -5609,18 +6389,18 @@ class App:
                 msg = "暂无固定掉落：可向玩家购买（上方卖单即市场价）"
             else:
                 msg = "暂无公开掉落数据（可能来自活动/任务/商城）"
-            tk.Label(b_out, text=msg, bg="#ffffff",
-                     fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(anchor="w")
+            tk.Label(b_out, text=msg, bg=TH["card"],
+                     fg=TH["muted"], font=("Microsoft YaHei UI", 8)).pack(anchor="w")
         # Prime 战甲/武器本体不可交易，但部件/一套可交易
         if (not it.get("tr")) and ("prime" in en_name.lower()) and \
                 it.get("c") in ("Warframes", "Primary", "Secondary", "Melee", "Arch-Gun",
                                 "Arch-Melee", "Archwing", "Sentinels", "Pets"):
             tk.Label(b_out, text=f"交易提示：{en_name} 本体不可交易；部件/一套可交易 → 搜「{en_name} 一套」或具体部件名查价",
-                     bg="#ffffff", fg="#1d6fa5", anchor="w", justify="left", wraplength=640,
+                     bg=TH["card"], fg=TH["accent_soft"], anchor="w", justify="left", wraplength=640,
                      font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(4, 0))
 
         # 操作按钮
-        btns = tk.Frame(self.wiki_inner, bg="#f5f6f8")
+        btns = tk.Frame(self.wiki_inner, bg=TH["bg"])
         btns.pack(fill="x", pady=(5, 2))
         if it.get("w"):
             def open_wiki(url=it["w"]):
@@ -5737,42 +6517,42 @@ class App:
     def _render_relic_query(self, q, item_hits, relic_hits):
         for w in self.wiki_inner.winfo_children():
             w.destroy()
-        tk.Label(self.wiki_inner, text=f"遗物查询：{q}", bg="#f5f6f8", fg="#1f2937",
+        tk.Label(self.wiki_inner, text=f"遗物查询：{q}", bg=TH["bg"], fg=TH["fg"],
                  font=("Microsoft YaHei UI", 12, "bold")).pack(anchor="w", pady=(2, 6))
         if not item_hits and not relic_hits:
-            tk.Label(self.wiki_inner, text="没找到相关部件或遗物", bg="#f5f6f8",
-                     fg="#9ca3af", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+            tk.Label(self.wiki_inner, text="没找到相关部件或遗物", bg=TH["bg"],
+                     fg=TH["muted"], font=("Microsoft YaHei UI", 9)).pack(anchor="w")
             return
         # 部件 → 遗物
         for en, zh, rels in item_hits:
-            box = tk.Frame(self.wiki_inner, bg="#ffffff", highlightthickness=1,
-                           highlightbackground="#e5e7eb")
+            box = tk.Frame(self.wiki_inner, bg=TH["card"], highlightthickness=1,
+                           highlightbackground=TH["border2"])
             box.pack(fill="x", pady=4, padx=2)
-            tk.Label(box, text=f"{zh}", bg="#ffffff", fg="#1f2937",
+            tk.Label(box, text=f"{zh}", bg=TH["card"], fg=TH["fg"],
                      font=("Microsoft YaHei UI", 10, "bold")).pack(anchor="w", padx=10, pady=(6, 2))
-            body = tk.Frame(box, bg="#ffffff")
+            body = tk.Frame(box, bg=TH["card"])
             body.pack(fill="x", padx=10, pady=(2, 8))
             if not rels:
-                tk.Label(body, text="没有遗物记录", bg="#ffffff", fg="#9ca3af",
+                tk.Label(body, text="没有遗物记录", bg=TH["card"], fg=TH["muted"],
                          font=("Microsoft YaHei UI", 8)).pack(anchor="w")
                 continue
             for rl in rels:
-                row = tk.Frame(body, bg="#ffffff")
+                row = tk.Frame(body, bg=TH["card"])
                 row.pack(fill="x", pady=1)
                 row.columnconfigure(1, weight=1)
                 rar = {"Rare": "稀有", "Uncommon": "罕见", "Common": "常见"}.get(rl.get("rarity"), rl.get("rarity") or "")
-                tk.Label(row, text=rl["zh"], bg="#ffffff", fg="#1f2937", width=14, anchor="w",
+                tk.Label(row, text=rl["zh"], bg=TH["card"], fg=TH["fg"], width=14, anchor="w",
                          font=("Microsoft YaHei UI", 9, "bold")).grid(row=0, column=0, sticky="w")
                 tag = f"{rar} {rl.get('chance')}%"
                 if rl.get("vaulted"):
                     tag += " · 已绝版"
-                tk.Label(row, text=tag, bg="#ffffff",
-                         fg="#dc2626" if rl.get("vaulted") else "#15803d", anchor="w",
+                tk.Label(row, text=tag, bg=TH["card"],
+                         fg=TH["danger"] if rl.get("vaulted") else TH["ok"], anchor="w",
                          font=("Microsoft YaHei UI", 8)).grid(row=0, column=1, sticky="w")
                 if rl.get("where"):
                     w = rl["where"][0]
                     loc = _where_txt(w)
-                    tk.Label(row, text=loc, bg="#ffffff", fg="#6b7280", anchor="w",
+                    tk.Label(row, text=loc, bg=TH["card"], fg=TH["muted2"], anchor="w",
                              font=("Microsoft YaHei UI", 8)).grid(row=0, column=2, sticky="e")
         # 遗物名 → 直接显示遗物详情
         for base, rec in relic_hits:
@@ -5783,24 +6563,24 @@ class App:
         """渲染遗物详情：掉落内容 + 获取地点"""
         rv = relics.relic_view(base)
         if not rv:
-            tk.Label(self.wiki_inner, text="没找到这个遗物", bg="#f5f6f8",
-                     fg="#9ca3af", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+            tk.Label(self.wiki_inner, text="没找到这个遗物", bg=TH["bg"],
+                     fg=TH["muted"], font=("Microsoft YaHei UI", 9)).pack(anchor="w")
             return
-        head = tk.Frame(self.wiki_inner, bg="#f5f6f8")
+        head = tk.Frame(self.wiki_inner, bg=TH["bg"])
         head.pack(fill="x", pady=(2, 6))
-        tk.Label(head, text=rv["zh"], bg="#f5f6f8", fg="#1f2937",
+        tk.Label(head, text=rv["zh"], bg=TH["bg"], fg=TH["fg"],
                  font=("Microsoft YaHei UI", 14, "bold")).pack(anchor="w")
         tk.Label(head, text=("已绝版（无法从任务掉落）" if rv["vaulted"] else "可获取（任务/赏金掉落）"),
-                 bg="#f5f6f8", fg="#dc2626" if rv["vaulted"] else "#15803d",
+                 bg=TH["bg"], fg=TH["danger"] if rv["vaulted"] else TH["ok"],
                  font=("Microsoft YaHei UI", 9)).pack(anchor="w")
 
         def section(title):
-            b = tk.Frame(self.wiki_inner, bg="#ffffff", highlightthickness=1,
-                         highlightbackground="#e5e7eb")
+            b = tk.Frame(self.wiki_inner, bg=TH["card"], highlightthickness=1,
+                         highlightbackground=TH["border2"])
             b.pack(fill="x", pady=4, padx=2)
-            tk.Label(b, text=title, bg="#ffffff", fg="#1d6fa5",
+            tk.Label(b, text=title, bg=TH["card"], fg=TH["accent_soft"],
                      font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", padx=10, pady=(6, 2))
-            body = tk.Frame(b, bg="#ffffff")
+            body = tk.Frame(b, bg=TH["card"])
             body.pack(fill="x", padx=10, pady=(0, 8))
             return body
 
@@ -5808,29 +6588,29 @@ class App:
         b = section(f"获取地点（{len(rv['where'])} 处）")
         if rv["where"]:
             for w in rv["where"][:15]:
-                row = tk.Frame(b, bg="#ffffff")
+                row = tk.Frame(b, bg=TH["card"])
                 row.pack(fill="x")
                 loc = _where_txt(w, dot=True)
-                tk.Label(row, text=loc, bg="#ffffff", fg="#374151", anchor="w",
+                tk.Label(row, text=loc, bg=TH["card"], fg=TH["fg2"], anchor="w",
                          font=("Microsoft YaHei UI", 9)).pack(side="left")
                 if w.get("chance") is not None:
-                    tk.Label(row, text=f"  {w['chance']}%", bg="#ffffff", fg="#9ca3af",
+                    tk.Label(row, text=f"  {w['chance']}%", bg=TH["card"], fg=TH["muted"],
                              font=("Microsoft YaHei UI", 8)).pack(side="left")
         else:
             tk.Label(b, text="官方掉落表未收录该遗物的任务掉落（已绝版）。具体兑换路径见下方「兑换途径」。",
-                     bg="#ffffff", fg="#9ca3af", wraplength=680, justify="left",
+                     bg=TH["card"], fg=TH["muted"], wraplength=680, justify="left",
                      font=("Microsoft YaHei UI", 9)).pack(anchor="w")
 
         # 兑换途径
         bx = section("兑换途径")
         rows = []
-        varzia_row = tk.Frame(bx, bg="#ffffff")
+        varzia_row = tk.Frame(bx, bg=TH["card"])
         varzia_row.pack(fill="x", pady=1)
         varzia_row.columnconfigure(1, weight=1)
-        tk.Label(varzia_row, text="瓦奇娅（Prime 重生）", bg="#ffffff", fg="#1f2937",
+        tk.Label(varzia_row, text="瓦奇娅（Prime 重生）", bg=TH["card"], fg=TH["fg"],
                  anchor="w", width=20,
                  font=("Microsoft YaHei UI", 9, "bold")).grid(row=0, column=0, sticky="w")
-        varzia_lbl = tk.Label(varzia_row, text="查询中…", bg="#ffffff", fg="#9ca3af",
+        varzia_lbl = tk.Label(varzia_row, text="查询中…", bg=TH["card"], fg=TH["muted"],
                               anchor="w", font=("Microsoft YaHei UI", 8))
         varzia_lbl.grid(row=0, column=1, sticky="w")
 
@@ -5840,7 +6620,7 @@ class App:
             except Exception:
                 pass
 
-        note_lbl = tk.Label(bx, text="", bg="#ffffff", fg="#6b7280", wraplength=680,
+        note_lbl = tk.Label(bx, text="", bg=TH["card"], fg=TH["muted2"], wraplength=680,
                             justify="left", font=("Microsoft YaHei UI", 8))
         note_lbl.pack(anchor="w", pady=(4, 0))
         for name, how in [
@@ -5849,12 +6629,12 @@ class App:
             ("卡图拉斯特（佩里塔）", "用裂刃部落声望购买遗物（不能指定）"),
             ("玩家交易", "遗物可与其他玩家交易"),
         ]:
-            r0 = tk.Frame(bx, bg="#ffffff")
+            r0 = tk.Frame(bx, bg=TH["card"])
             r0.pack(fill="x", pady=1)
             r0.columnconfigure(1, weight=1)
-            tk.Label(r0, text=name, bg="#ffffff", fg="#1f2937", anchor="w", width=20,
+            tk.Label(r0, text=name, bg=TH["card"], fg=TH["fg"], anchor="w", width=20,
                      font=("Microsoft YaHei UI", 9, "bold")).grid(row=0, column=0, sticky="w")
-            tk.Label(r0, text=how, bg="#ffffff", fg="#6b7280", anchor="w",
+            tk.Label(r0, text=how, bg=TH["card"], fg=TH["muted2"], anchor="w",
                      font=("Microsoft YaHei UI", 8)).grid(row=0, column=1, sticky="w")
 
         def varzia_work():
@@ -5865,10 +6645,10 @@ class App:
                 info = {"varzia": False}
             if info.get("varzia"):
                 self.root.after(0, lambda: set_varzia(
-                    "✓ 当前轮换中 → 可用精华兑换该遗物", "#15803d"))
+                    "✓ 当前轮换中 → 可用精华兑换该遗物", TH["ok"]))
             else:
                 self.root.after(0, lambda: set_varzia(
-                    "无（不在本次轮换；只有对应 Prime 进入轮换时才能兑换）", "#b91c1c"))
+                    "无（不在本次轮换；只有对应 Prime 进入轮换时才能兑换）", TH["danger2"]))
             _note = info.get("note") or ""
             if _note:
                 self.root.after(0, lambda: note_lbl.config(text=_note))
@@ -5878,16 +6658,16 @@ class App:
         rw = rv["rewards"] or []
         b2 = section(f"掉落内容（{len(rw)} 件）")
         if not rw:
-            tk.Label(b2, text="该遗物掉落数据暂缺（新遗物）", bg="#ffffff", fg="#9ca3af",
+            tk.Label(b2, text="该遗物掉落数据暂缺（新遗物）", bg=TH["card"], fg=TH["muted"],
                      font=("Microsoft YaHei UI", 9)).pack(anchor="w")
         for x in rw:
-            row = tk.Frame(b2, bg="#ffffff")
+            row = tk.Frame(b2, bg=TH["card"])
             row.pack(fill="x", pady=1)
             rar = {"Rare": "稀有", "Uncommon": "罕见", "Common": "常见"}.get(x.get("rarity"), x.get("rarity") or "")
-            color = "#dc2626" if x.get("rarity") == "Rare" else ("#a16207" if x.get("rarity") == "Uncommon" else "#6b7280")
-            tk.Label(row, text=f"{rar} {x.get('chance')}%", bg="#ffffff", fg=color, width=10, anchor="w",
+            color = TH["danger"] if x.get("rarity") == "Rare" else (TH["uni3"] if x.get("rarity") == "Uncommon" else TH["muted2"])
+            tk.Label(row, text=f"{rar} {x.get('chance')}%", bg=TH["card"], fg=color, width=10, anchor="w",
                      font=("Microsoft YaHei UI", 8, "bold")).pack(side="left")
-            tk.Label(row, text=x.get("item") or "", bg="#ffffff", fg="#1f2937", anchor="w",
+            tk.Label(row, text=x.get("item") or "", bg=TH["card"], fg=TH["fg"], anchor="w",
                      font=("Microsoft YaHei UI", 9)).pack(side="left")
 
     def build_vendor_tab(self, parent):
@@ -5899,15 +6679,15 @@ class App:
         self.auto_update_var = tk.BooleanVar(
             value=bool(int(self.settings.get("auto_update_days", 7) or 0)))
         tk.Checkbutton(bar, text="自动更新（每 7 天）", variable=self.auto_update_var,
-                       command=self._save_auto_update, bg="#f5f6f8", fg="#374151",
-                       activebackground="#f5f6f8",
+                       command=self._save_auto_update, bg=TH["bg"], fg=TH["fg2"],
+                       activebackground=TH["bg"],
                        font=("Microsoft YaHei UI", 8)).pack(side="left", padx=(2, 6))
         self.vendor_state = tk.StringVar(value="自动加载中…（查市场价约需 10 秒）")
         self.root.after(1200, self.do_vendor_refresh)
-        tk.Label(bar, textvariable=self.vendor_state, bg="#f5f6f8", fg="#9ca3af",
+        tk.Label(bar, textvariable=self.vendor_state, bg=TH["bg"], fg=TH["muted"],
                  font=("Microsoft YaHei UI", 9)).pack(side="left", padx=10)
         frame = ttk.Frame(f); frame.pack(fill="both", expand=True, padx=10, pady=(4, 8))
-        canvas = tk.Canvas(frame, highlightthickness=0, bg="#f5f6f8")
+        canvas = tk.Canvas(frame, highlightthickness=0, bg=TH["bg"])
         sb = ttk.Scrollbar(frame, orient="vertical", command=canvas.yview)
         self.vendor_inner = ttk.Frame(canvas)
         self.vendor_inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
@@ -6031,16 +6811,16 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     def _vendor_row(self, parent, name, cost, market, judge, color):
-        row = tk.Frame(parent, bg="#ffffff")
+        row = tk.Frame(parent, bg=TH["card"])
         row.pack(fill="x", pady=1)
         row.columnconfigure(0, weight=1)
-        tk.Label(row, text=name, bg="#ffffff", fg="#1f2937", anchor="w",
+        tk.Label(row, text=name, bg=TH["card"], fg=TH["fg"], anchor="w",
                  font=("Microsoft YaHei UI", 9)).grid(row=0, column=0, sticky="w")
-        tk.Label(row, text=cost, bg="#ffffff", fg="#6b7280", width=15, anchor="e",
+        tk.Label(row, text=cost, bg=TH["card"], fg=TH["muted2"], width=15, anchor="e",
                  font=("Microsoft YaHei UI", 8)).grid(row=0, column=1, sticky="e")
-        tk.Label(row, text=market, bg="#ffffff", fg="#6b7280", width=9, anchor="e",
+        tk.Label(row, text=market, bg=TH["card"], fg=TH["muted2"], width=9, anchor="e",
                  font=("Microsoft YaHei UI", 8)).grid(row=0, column=2, sticky="e")
-        tk.Label(row, text=judge, bg="#ffffff", fg=color, width=6, anchor="e",
+        tk.Label(row, text=judge, bg=TH["card"], fg=color, width=6, anchor="e",
                  font=("Microsoft YaHei UI", 8, "bold")).grid(row=0, column=3, sticky="e")
 
     def _show_vendors(self, d, rot=None):
@@ -6048,59 +6828,59 @@ class App:
             w.destroy()
         if d.get("error"):
             self.vendor_state.set("加载失败")
-            tk.Label(self.vendor_inner, text="加载失败：" + d["error"], bg="#f5f6f8",
-                     fg="#dc2626", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+            tk.Label(self.vendor_inner, text="加载失败：" + d["error"], bg=TH["bg"],
+                     fg=TH["danger"], font=("Microsoft YaHei UI", 9)).pack(anchor="w")
             return
         self.vendor_state.set("已更新 " + time.strftime("%H:%M:%S") + "（含信条 / 终幕轮换）")
 
         # 两列网格：整体高度减半，一屏尽量放下全部商人内容；窗口窄/放大时滚动查看
-        grid = tk.Frame(self.vendor_inner, bg="#f5f6f8")
+        grid = tk.Frame(self.vendor_inner, bg=TH["bg"])
         grid.pack(fill="x", anchor="n")
         for c in (0, 1):
             grid.columnconfigure(c, weight=1, uniform="vendor")
 
-        def card(title, color="#1f2937", row=0, col=0, span=1, right=""):
-            outer = tk.Frame(grid, bg="#ffffff", highlightthickness=1,
-                             highlightbackground="#e5e7eb")
+        def card(title, color=TH["fg"], row=0, col=0, span=1, right=""):
+            outer = tk.Frame(grid, bg=TH["card"], highlightthickness=1,
+                             highlightbackground=TH["border2"])
             outer.grid(row=row, column=col, columnspan=span, sticky="nsew", padx=3, pady=3)
-            head = tk.Frame(outer, bg="#ffffff")
+            head = tk.Frame(outer, bg=TH["card"])
             head.pack(fill="x", padx=9, pady=(5, 2))
-            tk.Label(head, text=title, bg="#ffffff", fg=color,
+            tk.Label(head, text=title, bg=TH["card"], fg=color,
                      font=("Microsoft YaHei UI", 9, "bold")).pack(side="left")
             if right:
-                tk.Label(head, text=right, bg="#ffffff", fg="#9ca3af",
+                tk.Label(head, text=right, bg=TH["card"], fg=TH["muted"],
                          font=("Microsoft YaHei UI", 8)).pack(side="right")
-            body = tk.Frame(outer, bg="#ffffff")
+            body = tk.Frame(outer, bg=TH["card"])
             body.pack(fill="x", padx=9, pady=(0, 6))
             return body
 
         def col_head(body, a="物品", b="商店价", c="市场价", d="建议"):
-            row = tk.Frame(body, bg="#ffffff")
+            row = tk.Frame(body, bg=TH["card"])
             row.pack(fill="x", pady=(0, 1))
             row.columnconfigure(0, weight=1)
-            tk.Label(row, text=a, bg="#ffffff", fg="#9ca3af", anchor="w",
+            tk.Label(row, text=a, bg=TH["card"], fg=TH["muted"], anchor="w",
                      font=("Microsoft YaHei UI", 8)).grid(row=0, column=0, sticky="w")
-            tk.Label(row, text=b, bg="#ffffff", fg="#9ca3af", width=15, anchor="e",
+            tk.Label(row, text=b, bg=TH["card"], fg=TH["muted"], width=15, anchor="e",
                      font=("Microsoft YaHei UI", 8)).grid(row=0, column=1, sticky="e")
-            tk.Label(row, text=c, bg="#ffffff", fg="#9ca3af", width=9, anchor="e",
+            tk.Label(row, text=c, bg=TH["card"], fg=TH["muted"], width=9, anchor="e",
                      font=("Microsoft YaHei UI", 8)).grid(row=0, column=2, sticky="e")
-            tk.Label(row, text=d, bg="#ffffff", fg="#9ca3af", width=6, anchor="e",
+            tk.Label(row, text=d, bg=TH["card"], fg=TH["muted"], width=6, anchor="e",
                      font=("Microsoft YaHei UI", 8)).grid(row=0, column=3, sticky="e")
 
         def two_col_list(body, items, cost_unit="", wrap=190):
             """卡内两列小清单（把长列表高度减半，一屏尽量放下）"""
-            gr = tk.Frame(body, bg="#ffffff")
+            gr = tk.Frame(body, bg=TH["card"])
             gr.pack(fill="x")
             gr.columnconfigure(0, weight=1, uniform="vl")
             gr.columnconfigure(1, weight=1, uniform="vl")
             for i, it in enumerate(items):
-                cell = tk.Frame(gr, bg="#ffffff")
+                cell = tk.Frame(gr, bg=TH["card"])
                 cell.grid(row=i // 2, column=i % 2, sticky="ew", padx=(0, 6))
                 cell.columnconfigure(0, weight=1)
-                tk.Label(cell, text=it.get("name") or "?", bg="#ffffff", fg="#374151", anchor="w",
+                tk.Label(cell, text=it.get("name") or "?", bg=TH["card"], fg=TH["fg2"], anchor="w",
                          font=("Microsoft YaHei UI", 8), wraplength=wrap, justify="left").grid(
                     row=0, column=0, sticky="w")
-                tk.Label(cell, text=f"{it.get('cost')} {cost_unit}".strip(), bg="#ffffff", fg="#6b7280",
+                tk.Label(cell, text=f"{it.get('cost')} {cost_unit}".strip(), bg=TH["card"], fg=TH["muted2"],
                          font=("Microsoft YaHei UI", 8)).grid(row=0, column=1, sticky="e", padx=(4, 0))
             return gr
 
@@ -6108,64 +6888,64 @@ class App:
         def rot_card(which, row, col):
             if which == "tenet":
                 title = "⚔  信条武器轮换 · Ergo Glast（中继站）"
-                color = "#b45309"
+                color = TH["accent_dim"]
                 cost_txt = "40 堕落全息密钥/把"
             else:
                 title = "⚔  终幕武器轮换 · 埃莉诺（霍瓦尼亚）"
-                color = "#7c3aed"
+                color = TH["uni1"]
                 cost_txt = "活体心肌细胞 ×10/把"
             b = card(title, color, row=row, col=col, right=cost_txt)
             if not rot:
                 tk.Label(b, text="没拿到轮换数据（wiki 抓取失败 / 网络不通）→ 点上方「刷新商人」或「↻ 刷新轮换」重试",
-                         bg="#ffffff", fg="#9ca3af", font=("Microsoft YaHei UI", 8),
+                         bg=TH["card"], fg=TH["muted"], font=("Microsoft YaHei UI", 8),
                          wraplength=400, justify="left").pack(anchor="w")
                 return
             dd = rot.get(which) or {}
             ws = rotation.weapons_sorted(which, rot)
             if not ws:
-                tk.Label(b, text="暂无该商店数据，点「↻ 刷新轮换」重试", bg="#ffffff", fg="#9ca3af",
+                tk.Label(b, text="暂无该商店数据，点「↻ 刷新轮换」重试", bg=TH["card"], fg=TH["muted"],
                          font=("Microsoft YaHei UI", 8)).pack(anchor="w")
                 return
             left = rotation.remaining_text(dd.get("next") or 0).replace(" ", "")
             updated = time.strftime("%m-%d %H:%M", time.localtime(rot.get("updated") or 0))
-            info = tk.Frame(b, bg="#ffffff"); info.pack(fill="x", pady=(0, 1))
-            tk.Label(info, text=f"剩 {left}（每 4 天 0:00 UTC 换）", bg="#ffffff", fg="#dc2626",
+            info = tk.Frame(b, bg=TH["card"]); info.pack(fill="x", pady=(0, 1))
+            tk.Label(info, text=f"剩 {left}（每 4 天 0:00 UTC 换）", bg=TH["card"], fg=TH["danger"],
                      font=("Microsoft YaHei UI", 8, "bold")).pack(side="left")
             if dd.get("batch"):
-                tk.Label(info, text=f"｜ 第 {dd['batch']} 批", bg="#ffffff", fg="#6b7280",
+                tk.Label(info, text=f"｜ 第 {dd['batch']} 批", bg=TH["card"], fg=TH["muted2"],
                          font=("Microsoft YaHei UI", 8)).pack(side="left")
             src = (f"wiki 玩家上报 · 更新 {updated}" if rot.get("live")
                    else f"⚠ 离线快照（{updated}）· 点「↻ 刷新轮换」重试")
-            tk.Label(b, text=src, bg="#ffffff",
-                     fg=("#9ca3af" if rot.get("live") else "#b45309"),
+            tk.Label(b, text=src, bg=TH["card"],
+                     fg=(TH["muted"] if rot.get("live") else TH["accent_dim"]),
                      font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(0, 1))
-            hdr = tk.Frame(b, bg="#f9fafb"); hdr.pack(fill="x", pady=(2, 0))
+            hdr = tk.Frame(b, bg=TH["card2"]); hdr.pack(fill="x", pady=(2, 0))
             hdr.columnconfigure(0, weight=1)
-            tk.Label(hdr, text="武器", bg="#f9fafb", fg="#9ca3af", anchor="w",
+            tk.Label(hdr, text="武器", bg=TH["card2"], fg=TH["muted"], anchor="w",
                      font=("Microsoft YaHei UI", 8)).grid(row=0, column=0, sticky="w", padx=(4, 0))
-            tk.Label(hdr, text="元素", bg="#f9fafb", fg="#9ca3af", width=6, anchor="center",
+            tk.Label(hdr, text="元素", bg=TH["card2"], fg=TH["muted"], width=6, anchor="center",
                      font=("Microsoft YaHei UI", 8)).grid(row=0, column=1, sticky="e")
-            tk.Label(hdr, text="加成", bg="#f9fafb", fg="#9ca3af", width=7, anchor="e",
+            tk.Label(hdr, text="加成", bg=TH["card2"], fg=TH["muted"], width=7, anchor="e",
                      font=("Microsoft YaHei UI", 8)).grid(row=0, column=2, sticky="e", padx=(0, 4))
             for w in ws:
                 pct = float(w.get("pct") or 0)
-                rw = tk.Frame(b, bg="#ffffff"); rw.pack(fill="x", pady=1)
+                rw = tk.Frame(b, bg=TH["card"]); rw.pack(fill="x", pady=1)
                 rw.columnconfigure(0, weight=1)
-                tk.Label(rw, text=w.get("zh") or w.get("en") or "?", bg="#ffffff", fg="#1f2937",
+                tk.Label(rw, text=w.get("zh") or w.get("en") or "?", bg=TH["card"], fg=TH["fg"],
                          anchor="w", font=("Microsoft YaHei UI", 9)).grid(row=0, column=0, sticky="w")
-                tk.Label(rw, text=w.get("element_zh") or "?", bg="#ffffff", fg="#374151",
+                tk.Label(rw, text=w.get("element_zh") or "?", bg=TH["card"], fg=TH["fg2"],
                          width=6, anchor="center", font=("Microsoft YaHei UI", 9)).grid(
                     row=0, column=1, sticky="e")
-                pc = "#9ca3af"
+                pc = TH["muted"]
                 if pct >= 40:
-                    pc = "#dc2626"
+                    pc = TH["danger"]
                 elif pct >= 30:
-                    pc = "#1d6fa5"
-                tk.Label(rw, text=f"{pct:g}%", bg="#ffffff", fg=pc, width=7, anchor="e",
+                    pc = TH["accent_soft"]
+                tk.Label(rw, text=f"{pct:g}%", bg=TH["card"], fg=pc, width=7, anchor="e",
                          font=("Microsoft YaHei UI", 9, "bold" if pct >= 30 else "normal")).grid(
                     row=0, column=2, sticky="e", padx=(0, 4))
-            note = tk.Frame(b, bg="#ffffff"); note.pack(fill="x", pady=(3, 0))
-            tk.Label(note, text=("兑换：" + rotation.shop_text(which, rot)), bg="#ffffff", fg="#6b7280",
+            note = tk.Frame(b, bg=TH["card"]); note.pack(fill="x", pady=(3, 0))
+            tk.Label(note, text=("兑换：" + rotation.shop_text(which, rot)), bg=TH["card"], fg=TH["muted2"],
                      font=("Microsoft YaHei UI", 8)).pack(side="left")
             ttk.Button(note, text="↻ 刷新轮换", width=10,
                        command=lambda: self.do_vendor_refresh(force_rot=True)).pack(side="right")
@@ -6176,40 +6956,40 @@ class App:
         # ===== 第二行：泰辛（左） / 言录使（右）=====
         tz = d.get("teshin")
         if tz:
-            b = card("🗡  泰辛（Teshin）· 钢铁之路 · 钢铁精华", "#dc2626", row=1, col=0,
+            b = card("🗡  泰辛（Teshin）· 钢铁之路 · 钢铁精华", TH["danger"], row=1, col=0,
                      right=f"剩余 {tz.get('left', '-')}")
             cur = tz.get("current") or {}
-            crow = tk.Frame(b, bg="#ffffff"); crow.pack(fill="x", pady=(0, 2))
+            crow = tk.Frame(b, bg=TH["card"]); crow.pack(fill="x", pady=(0, 2))
             crow.columnconfigure(0, weight=1)
-            tk.Label(crow, text="本周轮换：" + (cur.get("name") or "?"), bg="#ffffff",
-                     fg="#dc2626", font=("Microsoft YaHei UI", 9, "bold")).grid(row=0, column=0, sticky="w")
-            tk.Label(crow, text=f"{cur.get('cost')} 钢铁精华", bg="#ffffff", fg="#6b7280",
+            tk.Label(crow, text="本周轮换：" + (cur.get("name") or "?"), bg=TH["card"],
+                     fg=TH["danger"], font=("Microsoft YaHei UI", 9, "bold")).grid(row=0, column=0, sticky="w")
+            tk.Label(crow, text=f"{cur.get('cost')} 钢铁精华", bg=TH["card"], fg=TH["muted2"],
                      font=("Microsoft YaHei UI", 9)).grid(row=0, column=1, sticky="e")
-            tk.Label(b, text="常驻商品：", bg="#ffffff", fg="#9ca3af",
+            tk.Label(b, text="常驻商品：", bg=TH["card"], fg=TH["muted"],
                      font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(3, 1))
             two_col_list(b, tz.get("evergreen") or [], cost_unit="精华")
         else:
-            b = card("🗡  泰辛（Teshin）· 钢铁之路", "#dc2626", row=1, col=0)
-            tk.Label(b, text="暂无数据（点「刷新商人」重试）", bg="#ffffff", fg="#9ca3af",
+            b = card("🗡  泰辛（Teshin）· 钢铁之路", TH["danger"], row=1, col=0)
+            tk.Label(b, text="暂无数据（点「刷新商人」重试）", bg=TH["card"], fg=TH["muted"],
                      font=("Microsoft YaHei UI", 8)).pack(anchor="w")
 
         ac = d.get("acrithis")
         if ac:
-            b = card("📖  言录使（Acrithis）· 苦栓商店", "#0891b2", row=1, col=1)
-            tk.Label(b, text=f"本周轮换（记录于 {ac['observed']}，每周一 0:00 UTC 刷新）", bg="#ffffff",
-                     fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(0, 1))
+            b = card("📖  言录使（Acrithis）· 苦栓商店", TH["uni2"], row=1, col=1)
+            tk.Label(b, text=f"本周轮换（记录于 {ac['observed']}，每周一 0:00 UTC 刷新）", bg=TH["card"],
+                     fg=TH["muted"], font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(0, 1))
             two_col_list(b, ac.get("current") or [], cost_unit="苦栓")
-            tk.Label(b, text="商品池（每周随机 5 件）", bg="#ffffff", fg="#9ca3af",
+            tk.Label(b, text="商品池（每周随机 5 件）", bg=TH["card"], fg=TH["muted"],
                      font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(4, 1))
             two_col_list(b, ac.get("pool") or [], cost_unit="苦栓")
         else:
-            b = card("📖  言录使（Acrithis）· 苦栓商店", "#0891b2", row=1, col=1)
-            tk.Label(b, text="暂无数据（点「刷新商人」重试）", bg="#ffffff", fg="#9ca3af",
+            b = card("📖  言录使（Acrithis）· 苦栓商店", TH["uni2"], row=1, col=1)
+            tk.Label(b, text="暂无数据（点「刷新商人」重试）", bg=TH["card"], fg=TH["muted"],
                      font=("Microsoft YaHei UI", 8)).pack(anchor="w")
 
         # ===== 第三行：瓦奇娅（左） / Darvo（右）=====
         vz = d.get("varzia")
-        b = card("🏛  瓦奇娅（Prime Vault）", "#f59e0b", row=2, col=0,
+        b = card("🏛  瓦奇娅（Prime Vault）", TH["warn"], row=2, col=0,
                  right=(f"剩余 {vz['left']}" if vz else ""))
         if vz and vz.get("items"):
             def _vz_group(it):
@@ -6229,47 +7009,47 @@ class App:
             for g in (0, 1, 2, 3):
                 if not groups[g]:
                     continue
-                tk.Label(b, text=f"── {titles[g]} ──", bg="#ffffff", fg="#f59e0b",
+                tk.Label(b, text=f"── {titles[g]} ──", bg=TH["card"], fg=TH["warn"],
                          font=("Microsoft YaHei UI", 8, "bold")).pack(anchor="w", pady=(3, 0))
-                gr = tk.Frame(b, bg="#ffffff"); gr.pack(fill="x")
+                gr = tk.Frame(b, bg=TH["card"]); gr.pack(fill="x")
                 gr.columnconfigure(0, weight=1, uniform="vz")
                 gr.columnconfigure(1, weight=1, uniform="vz")
                 for i, it in enumerate(groups[g]):
-                    cell = tk.Frame(gr, bg="#ffffff")
+                    cell = tk.Frame(gr, bg=TH["card"])
                     cell.grid(row=i // 2, column=i % 2, sticky="ew", padx=(0, 6))
                     cell.columnconfigure(0, weight=1)
-                    tk.Label(cell, text=it.get("name") or "?", bg="#ffffff", fg="#1f2937", anchor="w",
+                    tk.Label(cell, text=it.get("name") or "?", bg=TH["card"], fg=TH["fg"], anchor="w",
                              font=("Microsoft YaHei UI", 8), wraplength=128, justify="left").grid(
                         row=0, column=0, sticky="w", padx=(0, 2))
                     _cur = it.get("currency") or "白金"
                     _pr = it.get("price")
                     _price_txt = f"{_pr} {_cur}" if _pr is not None else "-"
-                    tk.Label(cell, text=_price_txt, bg="#ffffff", fg="#6b7280", anchor="e",
+                    tk.Label(cell, text=_price_txt, bg=TH["card"], fg=TH["muted2"], anchor="e",
                              font=("Microsoft YaHei UI", 8)).grid(row=0, column=1, sticky="e", padx=(4, 0))
         else:
-            tk.Label(b, text="暂无商品", bg="#ffffff", fg="#9ca3af",
+            tk.Label(b, text="暂无商品", bg=TH["card"], fg=TH["muted"],
                      font=("Microsoft YaHei UI", 9)).pack(anchor="w")
 
         dv = d.get("darvo")
-        b = card("🛒  Darvo 每日特惠", "#0891b2", row=2, col=1)
+        b = card("🛒  Darvo 每日特惠", TH["uni2"], row=2, col=1)
         if dv:
             col_head(b, c="市场价")
             cost = f"{dv.get('original')}→{dv.get('sale')}p (-{dv.get('discount')}%)"
             mp = dv.get("market")
             self._vendor_row(b, dv.get("name") or "?", cost,
                              f"{mp}p" if mp else "—",
-                             dv.get("judge") or "", dv.get("color") or "#6b7280")
-            tk.Label(b, text=f"剩余 {dv.get('left')}", bg="#ffffff", fg="#9ca3af",
+                             dv.get("judge") or "", dv.get("color") or TH["muted2"])
+            tk.Label(b, text=f"剩余 {dv.get('left')}", bg=TH["card"], fg=TH["muted"],
                      font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(2, 0))
         else:
-            tk.Label(b, text="暂无每日特惠", bg="#ffffff", fg="#9ca3af",
+            tk.Label(b, text="暂无每日特惠", bg=TH["card"], fg=TH["muted"],
                      font=("Microsoft YaHei UI", 9)).pack(anchor="w")
 
         # ===== 第四行：虚空商人（Baro）；到货时通栏展示商品表 =====
         baro = d.get("baro")
         if baro:
             if baro["status"] == "已到达":
-                b = card(f"🌌  虚空商人（Baro）· 剩余 {baro['left']}", "#7c3aed", row=3, col=0, span=2)
+                b = card(f"🌌  虚空商人（Baro）· 剩余 {baro['left']}", TH["uni1"], row=3, col=0, span=2)
                 col_head(b)
                 items = list(baro.get("items") or [])
 
@@ -6280,7 +7060,7 @@ class App:
 
                 items.sort(key=lambda x: -_ratio(x))
                 tk.Label(b, text="按「1 杜卡德换多少白金」从高到低排（越靠前越值得买）",
-                         bg="#ffffff", fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(0, 1))
+                         bg=TH["card"], fg=TH["muted"], font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(0, 1))
                 for it in items:
                     cost = f"{it.get('ducats')}杜卡德 + {it.get('credits')}信用"
                     mp = it.get("market")
@@ -6288,18 +7068,18 @@ class App:
                     self._vendor_row(b, it.get("name") or "?",
                                      cost + (f"（{ratio}）" if ratio else ""),
                                      f"{mp}p" if mp else "—",
-                                     it.get("judge") or "", it.get("color") or "#6b7280")
+                                     it.get("judge") or "", it.get("color") or TH["muted2"])
                 if not baro.get("items"):
-                    tk.Label(b, text="商品数据暂未刷新（等他到货后再刷）", bg="#ffffff",
-                             fg="#9ca3af", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+                    tk.Label(b, text="商品数据暂未刷新（等他到货后再刷）", bg=TH["card"],
+                             fg=TH["muted"], font=("Microsoft YaHei UI", 9)).pack(anchor="w")
             else:
-                b = card(f"🌌  虚空商人（Baro）· {baro['status']}（{baro['left']}后）", "#7c3aed",
+                b = card(f"🌌  虚空商人（Baro）· {baro['status']}（{baro['left']}后）", TH["uni1"],
                          row=3, col=0, span=2)
                 tk.Label(b, text="他还没到，到货后点「刷新商人」看本次商品和值得买的",
-                         bg="#ffffff", fg="#9ca3af", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+                         bg=TH["card"], fg=TH["muted"], font=("Microsoft YaHei UI", 9)).pack(anchor="w")
         else:
-            b = card("🌌  虚空商人（Baro）", "#7c3aed", row=3, col=0, span=2)
-            tk.Label(b, text="暂无数据", bg="#ffffff", fg="#9ca3af",
+            b = card("🌌  虚空商人（Baro）", TH["uni1"], row=3, col=0, span=2)
+            tk.Label(b, text="暂无数据", bg=TH["card"], fg=TH["muted"],
                      font=("Microsoft YaHei UI", 9)).pack(anchor="w")
 
     def _id2name(self):
@@ -6723,9 +7503,9 @@ class App:
     def _price_blank(self, tip=""):
         """清空价格/卖单区（遗物查询等只显示百科结果时用）"""
         c = self._price_cells
-        c["name"].config(text="—", fg="#1f2937")
+        c["name"].config(text="—", fg=TH["fg"])
         for k in ("src", "cnt", "min", "avg", "max", "sug", "buy"):
-            c[k].config(text="—", fg="#1f2937")
+            c[k].config(text="—", fg=TH["fg"])
         c["tip"].config(text=tip)
         for w in self.rank_frame.winfo_children():
             w.destroy()
@@ -6778,9 +7558,9 @@ class App:
     def _render_adversary(self, disp, adv, wit):
         """信条/终幕 武器面板：本周轮换 / 姐妹拍卖 / 不在轮换 + 百科"""
         c = self._price_cells
-        c["name"].config(text=f"{disp}（信条/终幕武器）", fg="#1f2937")
+        c["name"].config(text=f"{disp}（信条/终幕武器）", fg=TH["fg"])
         for k in ("src", "cnt", "min", "avg", "max", "sug", "buy"):
-            c[k].config(text="—", fg="#1f2937")
+            c[k].config(text="—", fg=TH["fg"])
         c["tip"].config(text="WM 无普通挂单 → 看本周轮换 / 姐妹拍卖 / 获取方式")
         for w in self.rank_frame.winfo_children():
             w.destroy()
@@ -6843,16 +7623,16 @@ class App:
         except Exception:
             pass
         c = self._price_cells
-        c["name"].config(text=f"{disp}（不可交易）", fg="#1f2937")
+        c["name"].config(text=f"{disp}（不可交易）", fg=TH["fg"])
         for k in ("src", "cnt", "min", "avg", "max", "sug", "buy"):
-            c[k].config(text="—", fg="#1f2937")
+            c[k].config(text="—", fg=TH["fg"])
         c["tip"].config(text="市场无售单 → 下面显示获取方式")
         for w in self.rank_frame.winfo_children():
             w.destroy()
         for w in self.price_orders_inner.winfo_children():
             w.destroy()
         ttk.Label(self.price_orders_inner, text="该物品不能交易 / 市场无售单",
-                  foreground="#9ca3af", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+                  foreground=TH["muted"], font=("Microsoft YaHei UI", 9)).pack(anchor="w")
         self._render_wiki(it)
 
     def do_price(self):
@@ -7121,10 +7901,9 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     # ---------- 对照表 ----------
-    def build_check_tab(self, parent):
-        f = ttk.Frame(parent)
+    def _build_check_into(self, f):
         tk.Label(f, text="维护一份物品清单（一行一个，可粘贴），然后截图游戏界面 → 自动对照出哪些已入库、哪些未入库",
-                 bg="#f5f6f8", fg="#374151",
+                 bg=TH["bg"], fg=TH["fg2"],
                  font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=10, pady=(8, 2))
         bar = ttk.Frame(f)
         bar.pack(fill="x", padx=10, pady=(2, 4))
@@ -7134,29 +7913,28 @@ class App:
         ttk.Button(bar, text="📋 从剪贴板", command=self.do_check_clip).pack(side="left")
         ttk.Button(bar, text="清空清单", command=self._check_clear).pack(side="right")
         self.check_state = tk.StringVar(value="")
-        tk.Label(bar, textvariable=self.check_state, bg="#f5f6f8", fg="#9ca3af",
+        tk.Label(bar, textvariable=self.check_state, bg=TH["bg"], fg=TH["muted"],
                  font=("Microsoft YaHei UI", 8)).pack(side="right", padx=10)
         # 清单编辑区
-        tk.Label(f, text="对照清单（一行一个物品）", bg="#f5f6f8", fg="#374151",
+        tk.Label(f, text="对照清单（一行一个物品）", bg=TH["bg"], fg=TH["fg2"],
                  font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", padx=10)
         self.check_list = tk.Text(f, height=6, font=("Microsoft YaHei UI", 9),
-                                  bg="#ffffff", bd=1, relief="solid", undo=True)
+                                  bg=TH["card"], bd=1, relief="solid", undo=True)
         self.check_list.pack(fill="x", padx=10, pady=(0, 6))
         saved = self.settings.get("checklist") or ""
         if saved:
             self.check_list.insert("1.0", saved)
         self.check_list.bind("<KeyRelease>", lambda e: self._check_save())
         # 结果区
-        tk.Label(f, text="对照结果", bg="#f5f6f8", fg="#374151",
+        tk.Label(f, text="对照结果", bg=TH["bg"], fg=TH["fg2"],
                  font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", padx=10)
         self.check_result = tk.Text(f, font=("Microsoft YaHei UI", 9),
-                                    bg="#ffffff", bd=1, relief="solid", state="disabled")
+                                    bg=TH["card"], bd=1, relief="solid", state="disabled")
         self.check_result.pack(fill="both", expand=True, padx=10, pady=(0, 10))
-        self.check_result.tag_config("ok", foreground="#15803d")
-        self.check_result.tag_config("miss", foreground="#b91c1c")
-        self.check_result.tag_config("head", foreground="#1f2937",
+        self.check_result.tag_config("ok", foreground=TH["ok"])
+        self.check_result.tag_config("miss", foreground=TH["danger2"])
+        self.check_result.tag_config("head", foreground=TH["fg"],
                                      font=("Microsoft YaHei UI", 10, "bold"))
-        return f
 
     def _check_save(self):
         try:
@@ -7313,12 +8091,12 @@ class App:
         row.pack(pady=(0, 6))
         ttk.Button(row, text="📁 选图片识别", command=self.do_shot_file).pack(side="left", padx=4)
         ttk.Button(row, text="📋 从剪贴板识别", command=self.do_shot_clip).pack(side="left", padx=4)
-        tk.Label(f, text="也可以直接选本地截图 / 剪贴板图片（先在游戏里截图）", bg="#f5f6f8",
-                 fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack()
-        tk.Label(f, text="识别结果", bg="#f5f6f8", fg="#374151",
+        tk.Label(f, text="也可以直接选本地截图 / 剪贴板图片（先在游戏里截图）", bg=TH["bg"],
+                 fg=TH["muted"], font=("Microsoft YaHei UI", 8)).pack()
+        tk.Label(f, text="识别结果", bg=TH["bg"], fg=TH["fg2"],
                  font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", padx=10)
         self.shot_result = tk.Text(f, height=13, font=("Microsoft YaHei UI", 10), state="disabled",
-                                   bg="#ffffff", bd=1, relief="solid")
+                                   bg=TH["card"], bd=1, relief="solid")
         self.shot_result.pack(fill="both", expand=True, padx=10, pady=(0,10))
         return f
 
@@ -7468,7 +8246,7 @@ class App:
             ttk.Label(inner, text=dname, width=7).grid(row=i, column=7)
             ttk.Label(inner, text=ratio_txt, width=8).grid(row=i, column=8)
             ttk.Label(inner, text=(it.get("line") or "")[:28], width=24, anchor="w",
-                      foreground="#9ca3af").grid(row=i, column=9, sticky="w")
+                      foreground=TH["muted"]).grid(row=i, column=9, sticky="w")
             rows.append((it, var, price_var))
 
         # 未匹配的行（识别到了文字但没对上物品）：列出来供核对，不会自动上架
@@ -7476,16 +8254,16 @@ class App:
             r0 = len(matched) + 2
             tk.Label(inner,
                      text=f"以下 {len(unmatched)} 行识别到了文字，但没对上物品（不会上架；可复制原文手动处理，或换更清晰截图/重新框选重试）",
-                     fg="#b45309", font=("Microsoft YaHei UI", 9, "bold")).grid(
+                     fg=TH["accent_dim"], font=("Microsoft YaHei UI", 9, "bold")).grid(
                 row=r0, column=0, columnspan=10, sticky="w", pady=(10, 2))
             for k, u in enumerate(unmatched, 1):
                 rr = r0 + k
                 ttk.Label(inner, text="—", width=3).grid(row=rr, column=0, sticky="w")
-                ttk.Label(inner, text=u["line"][:44], width=44, foreground="#6b7280").grid(
+                ttk.Label(inner, text=u["line"][:44], width=44, foreground=TH["muted2"]).grid(
                     row=rr, column=1, columnspan=4, sticky="w")
                 sug = "、".join(u.get("suggest") or [])
                 ttk.Label(inner, text=("可能是：" + sug) if sug else "可手动处理",
-                          foreground="#9ca3af").grid(row=rr, column=5, columnspan=5, sticky="w")
+                          foreground=TH["muted"]).grid(row=rr, column=5, columnspan=5, sticky="w")
 
         def do_list(only_checked):
             chosen = []
