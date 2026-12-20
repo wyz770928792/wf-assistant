@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('docs', 'docs'), ('data_nodes.json', '.'), ('data_steelpath.json', '.'), ('data_items.json', '.'), ('data_zh.json', '.'), ('data_ducats.json', '.'), ('data_bounty.json', '.'), ('data_en2zh.json', '.'), ('data_wiki.json', '.'), ('data_relics.json', '.'), ('data_relic_un.json', '.'), ('data_sources.json', '.'), ('data_rotation.json', '.'), ('header_bg.png', '.'), ('logo.png', '.'), ('app_icon.png', '.')]
+datas = [('docs', 'docs'), ('更新日志.txt', '.'), ('data_nodes.json', '.'), ('data_steelpath.json', '.'), ('data_items.json', '.'), ('data_zh.json', '.'), ('data_ducats.json', '.'), ('data_bounty.json', '.'), ('data_en2zh.json', '.'), ('data_wiki.json', '.'), ('data_relics.json', '.'), ('data_relic_un.json', '.'), ('data_sources.json', '.'), ('data_rotation.json', '.'), ('header_bg.png', '.'), ('logo.png', '.'), ('app_icon.png', '.')]
 binaries = []
 hiddenimports = []
 tmp_ret = collect_all('winsdk')
