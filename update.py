@@ -28,11 +28,28 @@ def _ua():
 
 # 国内直连 GitHub 慢/不稳时的下载加速镜像（「镜像前缀 + 原 GitHub 地址」形式）。
 # 镜像只负责加速下载；文件仍用 GitHub 上的 SHA256 校验，镜像无法篡改。
+# 2026-12-20 不挂 VPN 直连实测（前 2MB 速度）：edgeone/hk.gh-proxy.org 最快（1.3~1.8MB/s），
+# gh-proxy.org 0.4MB/s，gh-proxy.com / monlor / cdn / ddayh / imciel 勉强可用，ghproxy.net / ddlc 常挂 → 放最后兜底。
 MIRRORS = [
+    "https://edgeone.gh-proxy.org/",
+    "https://hk.gh-proxy.org/",
+    "https://gh-proxy.org/",
     "https://gh-proxy.com/",
+    "https://gh.monlor.com/",
+    "https://cdn.gh-proxy.org/",
+    "https://hub.ddayh.com/",
+    "https://ghproxy.imciel.com/",
     "https://ghproxy.net/",
     "https://gh.ddlc.top/",
 ]
+
+
+def mirror_host(m):
+    """镜像显示名：https://xxx/ → xxx（失败提示里标明是哪个镜像）"""
+    try:
+        return str(m).split("//", 1)[-1].strip("/")
+    except Exception:
+        return str(m)
 
 
 def mirrors_for(url):
@@ -111,7 +128,7 @@ def fetch_text(url, timeout=20):
     """取小文本（如 SHA256SUMS.txt）：原地址/镜像/本机代理 依次试；都失败返回 None"""
     plan = []
     pxs = local_proxies()
-    for u in mirrors_for(url):
+    for u in mirrors_for(url)[:5]:        # 原地址 + 前 4 个镜像（小文件不用把 10 个全试一遍）
         plan.append((u, None))
         for px in pxs:
             plan.append((u, _px(px)))
@@ -127,23 +144,31 @@ def fetch_text(url, timeout=20):
 
 def download_plan(url):
     """更新下载尝试顺序（返回 [{url, label, proxies}]）：
-    系统网络(GitHub) → 本机代理端口(若探到) → 国内镜像 → 镜像+本机代理
-    有系统代理时 GitHub 排最前；没有系统代理但探到本机代理时，本机代理排最前。"""
+    · 有系统代理（挂了 VPN）：GitHub 直连 → 本机代理 → 国内镜像 → 镜像+代理
+    · 没系统代理但探到本机代理端口：本机代理 → GitHub 直连 → 镜像 → 镜像+代理
+    · 啥都没有（没挂 VPN / 没代理）：**国内镜像优先**（实测直连 GitHub 常被断/很慢）→ GitHub 直连兜底 → 镜像+代理
+    镜像 label 带域名（如「镜像 edgeone.gh-proxy.org」），失败时能看清是哪个源。"""
     pxs = local_proxies()
     has_sys = _sys_proxy_on()
     plan = []
-    if has_sys or not pxs:
-        plan.append({"url": url, "label": "GitHub", "proxies": None})
+
+    def add(u, label, px=None):
+        plan.append({"url": u, "label": label, "proxies": _px(px) if px else None})
+
+    if has_sys:
+        add(url, "GitHub")
     for px in pxs:
-        plan.append({"url": url, "label": "本机代理", "proxies": _px(px)})
+        add(url, "本机代理", px)
     if (not has_sys) and pxs:
-        plan.append({"url": url, "label": "GitHub", "proxies": None})
+        add(url, "GitHub")
     for m in MIRRORS:
-        plan.append({"url": m.rstrip("/") + "/" + url, "label": "镜像", "proxies": None})
+        add(m.rstrip("/") + "/" + url, "镜像 " + mirror_host(m))
+    if (not has_sys) and (not pxs):
+        add(url, "GitHub 直连")
     for m in MIRRORS:
         c = m.rstrip("/") + "/" + url
         for px in pxs:
-            plan.append({"url": c, "label": "镜像+本机代理", "proxies": _px(px)})
+            add(c, "镜像 " + mirror_host(m) + " + 代理", px)
     # 去重（同 url + 同代理 只留第一个）
     seen, out = set(), []
     for it in plan:
@@ -163,8 +188,20 @@ def fetch_update_info():
         return None
     tag, assets, body, digests = None, {}, "", {}
     try:
-        r = _get(API_RELEASE.format(repo=repo), timeout=12, tries=2,
+        api_url = API_RELEASE.format(repo=repo)
+        r = _get(api_url, timeout=12, tries=2,
                  headers={"Accept": "application/vnd.github+json"})
+        if not (r is not None and r.status_code == 200):
+            # 直连 GitHub API 被断 / 超时 → 用国内镜像代理 API（实测 gh-proxy.org 系镜像可代 api.github.com）
+            for _m in MIRRORS:
+                try:
+                    rr = _get(_m.rstrip("/") + "/" + api_url, timeout=10, tries=1,
+                              headers={"Accept": "application/vnd.github+json"})
+                except Exception:
+                    rr = None
+                if rr is not None and rr.status_code == 200:
+                    r = rr
+                    break
         if r is not None and r.status_code == 200:
             j = r.json()
             tag = (j.get("tag_name") or "").lstrip("v").strip()
