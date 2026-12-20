@@ -239,34 +239,75 @@ class App:
         self._install_error_hooks()
         root.title(f"WF-Assistant v{config.VERSION} · Warframe 市场交易助手")
         self.settings = config.load_settings()
-        # ---- 分辨率/DPI 适配：窗口按系统缩放比放大，适配 1080p / 2K / 4K ----
+        # ---- 分辨率/DPI 适配 + 用户界面缩放 ----
+        # 用户缩放 ui_scale（默认 1.0；设置里或 Ctrl + = / - / 0 调整）：字体（tk scaling）与窗口/头图同比例放大缩小
         try:
             dpi = float(root.winfo_fpixels("1i"))
         except Exception:
             dpi = 96.0
-        scale = max(1.0, dpi / 96.0)
+        try:
+            _tk_sc = float(root.tk.call("tk", "scaling"))
+        except Exception:
+            _tk_sc = 1.3339
+        try:
+            _zoom = float(self.settings.get("ui_scale", 1.0) or 1.0)
+        except Exception:
+            _zoom = 1.0
+        _zoom = max(0.75, min(1.6, _zoom))
+        self._zoom = _zoom
+        if abs(_zoom - 1.0) > 0.001:
+            try:
+                root.tk.call("tk", "scaling", max(0.8, _tk_sc * _zoom))
+            except Exception:
+                pass
+        scale = max(1.0, dpi / 96.0, _tk_sc / 1.3339) * _zoom
         try:
             sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         except Exception:
             sw, sh = 1920, 1080
-        base_w, base_h = 740, 760
-        win_w = min(int(base_w * scale), int(sw * 0.95))
-        win_h = min(int(base_h * scale), int(sh * 0.90))
+        self._ui_scale = scale
+        self._screen_w, self._screen_h = sw, sh
+        # 小屏（<900 高，如 1366x768 / 1280x720）：默认最大化 + 紧凑头图，腾出内容空间
+        self._compact_ui = (sh < 900) or (sw < 1280)
+        base_w, base_h = 960, 840
+        win_w = min(int(base_w * scale), int(sw * 0.96))
+        win_h = min(int(base_h * scale), int(sh * 0.92))
+        min_w = min(int(820 * scale), sw)
+        min_h = min(int(560 * scale), sh)
         _geom = str(self.settings.get("geometry") or "").strip()
-        if _geom and len(_geom) > 5 and _geom[0].isdigit() and "x" in _geom:
-            try:
-                _w = int(_geom.split("x")[0])
-                if _w <= sw:            # 保存的尺寸不合理就忽略
+        _restored = False
+        try:
+            _gm_zoom = float(self.settings.get("geometry_zoom", 1.0) or 1.0)
+        except Exception:
+            _gm_zoom = 1.0
+        try:
+            _m = re.match(r"^(\d+)x(\d+)([+-]-?\d+)([+-]-?\d+)?$", _geom)
+            if _m and abs(_gm_zoom - _zoom) < 0.01:
+                _w, _h = int(_m.group(1)), int(_m.group(2))
+                # 只有「在当前屏幕内、且不会窄到显示不全」的保存尺寸才恢复（缩放变了就不套用旧尺寸）
+                if min_w <= _w <= sw and min_h <= _h <= int(sh * 0.96):
                     root.geometry(_geom)
-                else:
-                    root.geometry(f"{win_w}x{win_h}")
-            except Exception:
-                root.geometry(f"{win_w}x{win_h}")
-        else:
+                    _restored = True
+        except Exception:
+            _restored = False
+        if not _restored:
             root.geometry(f"{win_w}x{win_h}")
         root.protocol("WM_DELETE_WINDOW", self._on_close)
-        root.minsize(700, 560)
+        root.minsize(min_w, min_h)
         root.resizable(True, True)
+        # 全局鼠标滚轮：指针在任何滚动区上都能滚（修「只能拉滚动条、滚轮无效」）
+        try:
+            root.bind_all("<MouseWheel>", self._on_mousewheel)
+        except Exception:
+            pass
+        # 界面缩放快捷键：Ctrl + = 放大 / Ctrl + - 缩小 / Ctrl + 0 恢复 100%（保存后自动重启生效）
+        try:
+            root.bind_all("<Control-equal>", lambda e: (self._zoom_step(1), "break")[1])
+            root.bind_all("<Control-plus>", lambda e: (self._zoom_step(1), "break")[1])
+            root.bind_all("<Control-minus>", lambda e: (self._zoom_step(-1), "break")[1])
+            root.bind_all("<Control-Key-0>", lambda e: (self._zoom_step(0), "break")[1])
+        except Exception:
+            pass
         root.configure(bg="#f5f6f8")
         api.set_lang(self.settings.get("language", "zh"))
         config.log.info("应用启动")
@@ -281,37 +322,43 @@ class App:
 
         # 顶部头图（Warframe 风格深色渐变 + 菱形纹样 + 金色底线）
         HEADER_BG = "#111d30"
-        header = tk.Frame(root, bg=HEADER_BG, height=126)
+        _compact = bool(getattr(self, "_compact_ui", False))
+        _sc = float(getattr(self, "_ui_scale", 1.0) or 1.0)
+        _hdr_h = int((100 if _compact else 126) * _sc)
+        header = tk.Frame(root, bg=HEADER_BG, height=_hdr_h)
         header.pack(fill="x")
         header.pack_propagate(False)
         try:
             from PIL import Image as _Img
             _bg = _Img.open(resource_path("header_bg.png"))
+            _bg = _bg.resize((1600, _hdr_h), _Img.LANCZOS)
             self._header_bg = ImageTk.PhotoImage(_bg)
             _bglbl = tk.Label(header, image=self._header_bg, bd=0, bg=HEADER_BG)
             _bglbl.place(x=0, y=0)
         except Exception:
             pass
+        _logo_sz = int((56 if _compact else 72) * _sc)
         try:
             from PIL import Image as _Img2
-            ico = _Img2.open(resource_path("logo.png")).resize((72, 72), _Img2.LANCZOS)
+            ico = _Img2.open(resource_path("logo.png")).resize((_logo_sz, _logo_sz), _Img2.LANCZOS)
             self._header_icon = ImageTk.PhotoImage(ico)
             tk.Label(header, image=self._header_icon, bg=HEADER_BG, bd=0).pack(
-                side="left", padx=(18, 12), pady=14)
+                side="left", padx=(int(14 * _sc), int(10 * _sc)), pady=(8 if _compact else 12))
         except Exception:
             pass
+        # 登录区（右侧）：两行状态 + 一行控件（语言/状态/帮助/登录）——先 pack，保证窗口窄时不被挤掉
+        login_box = tk.Frame(header, bg=HEADER_BG)
+        login_box.pack(side="right", padx=(6, 8 if _compact else 14), pady=(6 if _compact else 10, 4))
         tbox = tk.Frame(header, bg=HEADER_BG)
-        tbox.pack(side="left", pady=16)
+        tbox.pack(side="left", pady=(8 if _compact else 14))
         tk.Label(tbox, text="WF-ASSISTANT", bg=HEADER_BG, fg="#f0c96b",
-                 font=("Microsoft YaHei UI", 17, "bold")).pack(anchor="w")
+                 font=("Microsoft YaHei UI", 15 if _compact else 17, "bold")).pack(anchor="w")
         tk.Label(tbox, text="WARFRAME 市场交易助手  ·  非官方", bg=HEADER_BG, fg="#8fa3bd",
                  font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(1, 0))
-        tk.Frame(tbox, bg="#2a6b8a", height=2, width=210).pack(anchor="w", pady=(5, 4))
+        if not _compact:
+            tk.Frame(tbox, bg="#2a6b8a", height=2, width=210).pack(anchor="w", pady=(5, 4))
         link_row = tk.Frame(tbox, bg=HEADER_BG)
         link_row.pack(anchor="w")
-        # 登录区（右侧）：两行状态 + 一行控件（语言/状态/帮助/登录）
-        login_box = tk.Frame(header, bg=HEADER_BG)
-        login_box.pack(side="right", padx=14, pady=(10, 6))
         self.login_state = tk.StringVar()
         tk.Label(login_box, textvariable=self.login_state, bg=HEADER_BG, fg="#c9d6e6",
                  font=("Microsoft YaHei UI", 9)).pack(anchor="e")
@@ -385,9 +432,8 @@ class App:
             ("自动跟价", self.build_auto_tab, 1),
             ("我的订单", self.build_orders_tab, 1),
             ("监控", self.build_watch_tab, 1),
-            ("紫卡搜索", self.build_riven_tab, 2),
+            ("紫卡", self.build_riven_tab, 2),
             ("玄骸搜索", self.build_lich_tab, 2),
-            ("紫卡分析", self.build_riven_analysis_tab, 2),
             ("世界状态", self.build_world_tab, 2),
             ("赏金", self.build_bounty_tab, 2),
             ("商人", self.build_vendor_tab, 2),
@@ -397,7 +443,8 @@ class App:
             self.tab_frames.append(frame)
             parent = self.nav_row1 if row == 1 else self.nav_row2
             btn = tk.Button(parent, text=name, bd=0, bg="#152238", fg="#b9c8dc",
-                            font=("Microsoft YaHei UI", 10), padx=14, pady=7,
+                            font=("Microsoft YaHei UI", 9 if _compact else 10),
+                            padx=10 if _compact else 14, pady=5 if _compact else 7,
                             activebackground="#1e304f", activeforeground="#f0c96b",
                             cursor="hand2", relief="flat")
             btn.pack(side="left", fill="x", expand=True)
@@ -414,7 +461,11 @@ class App:
         self.root.bind("<Control-f>", self._focus_search)
         self.root.bind("<F5>", self._refresh_current)
 
+        self._update_info = None
+        self._pending_update = None
+        self._manual_update_check = False
         # 后台任务
+        threading.Thread(target=self._cleanup_residue, daemon=True).start()
         threading.Thread(target=load_items, daemon=True).start()
         threading.Thread(target=self._check_update, daemon=True).start()
         self.root.after(3000, lambda: threading.Thread(target=self._auto_update_check,
@@ -496,7 +547,7 @@ class App:
             self.price_entry.focus_set()
         elif name == "上架":
             self.list_item.focus_set()
-        elif name == "紫卡搜索":
+        elif name == "紫卡":
             self.riven_entry.focus_set()
         elif name == "玄骸搜索":
             self.lich_entry.focus_set()
@@ -559,39 +610,313 @@ class App:
         style.configure("TEntry", padding=4)
         style.configure("TCombobox", padding=4)
 
-    def _check_update(self):
+    def _on_mousewheel(self, event):
+        """全局鼠标滚轮：指针在哪个滚动区（Canvas）上就滚哪个；Text/Listbox/下拉框保持原生行为"""
         try:
-            import update
-            v = update.check_latest()
-            if v:
-                self.root.after(0, lambda: self.status.set(
-                    f"发现新版本 v{v}，请到 GitHub Releases 下载更新"))
-                config.log.info(f"发现新版本 {v}")
+            w = self.root.winfo_containing(event.x_root, event.y_root)
+        except Exception:
+            return
+        if w is None:
+            return
+        try:
+            cls = w.winfo_class()
+        except Exception:
+            return
+        if cls in ("Text", "Listbox", "Treeview", "TCombobox", "TSpinbox", "TEntry", "Entry"):
+            return
+        cur = w
+        for _ in range(18):
+            if cur is None:
+                break
+            try:
+                if cur.winfo_class() == "Canvas":
+                    try:
+                        has_sb = bool(cur.cget("yscrollcommand"))
+                    except Exception:
+                        has_sb = False
+                    if has_sb:
+                        d = int(-event.delta / 120)
+                        if d == 0:
+                            d = -1 if event.delta > 0 else 1
+                        try:
+                            cur.yview_scroll(d, "units")
+                        except Exception:
+                            pass
+                        return "break"
+                cur = cur.master
+            except Exception:
+                break
+        return None
+
+    # ---------- 检查更新 / 自动更新 ----------
+    def _open_release_page(self):
+        try:
+            import webbrowser
+            webbrowser.open("https://github.com/wyz770928792/wf-assistant/releases/latest")
         except Exception:
             pass
 
-    def _manual_check_update(self):
-        """设置里的「检查更新」：有新版 → 询问是否打开下载页"""
-        def work():
-            v = None
-            try:
-                import update
-                v = update.check_latest()
-            except Exception:
-                v = None
+    def _check_update(self):
+        """启动时检查更新（后台线程）→ 有新版按设置提示"""
+        try:
+            import update
+            info = update.fetch_update_info()
+            if not info:
+                return
+            v = info["version"]
+            self._update_info = info
+            config.log.info(f"发现新版本 {v}（当前 {config.VERSION}）")
+            self.root.after(0, lambda: self._on_update_found(info))
+        except Exception:
+            pass
 
-            def done():
-                if v:
-                    ok = messagebox.askyesno(
-                        "检查更新",
-                        f"发现新版本 v{v}（当前 v{config.VERSION}）\n\n是否打开 GitHub Releases 下载页？",
-                        parent=self.root)
-                    if ok:
+    def _on_update_found(self, info):
+        """发现新版本：开着自动更新就提示；最小化在托盘时先记着，打开窗口再提示"""
+        v = info.get("version")
+        if not v:
+            return
+        if not self.settings.get("auto_update", True):
+            try:
+                self.status.set(f"发现新版本 v{v}（设置里可检查更新）")
+            except Exception:
+                pass
+            return
+        if (not getattr(self, "_manual_update_check", False)
+                and self.settings.get("skip_update_version") == v):
+            try:
+                self.status.set(f"发现新版本 v{v}（已跳过；设置 → 检查更新 可手动更新）")
+            except Exception:
+                pass
+            return
+        try:
+            shown = bool(self.root.winfo_viewable())
+        except Exception:
+            shown = True
+        if not shown:
+            self._pending_update = info
+            try:
+                self._notify(f"发现新版本 v{v}", "点托盘「显示主界面」即可一键更新（数据/登录保留）", sound=False)
+            except Exception:
+                pass
+            return
+        self._prompt_update(info)
+
+    def _prompt_update(self, info):
+        v = info.get("version")
+        cur = config.VERSION
+        self._pending_update = None
+        if not getattr(sys, "frozen", False):
+            # 源码运行模式：不能自己替换源码，改为打开下载页
+            try:
+                ok = messagebox.askyesno(
+                    "发现新版本",
+                    f"新版本 v{v} 已发布（当前 v{cur}）。\n\n当前是源码运行模式，无法自动替换；是否打开 GitHub 下载页？",
+                    parent=self.root)
+            except Exception:
+                ok = False
+            if ok:
+                self._open_release_page()
+            return
+        try:
+            r = messagebox.askyesnocancel(
+                "发现新版本",
+                f"新版本 v{v} 已发布（当前 v{cur}）\n\n是否现在自动更新？\n\n"
+                f"· 「是」：后台下载并自动重启（自动选源：GitHub / 本机代理 / 国内镜像；设置/登录/订单都不受影响）\n"
+                f"· 「否」：跳过这个版本（以后可在 设置 → 检查更新 手动更新）\n"
+                f"· 「取消」：下次启动再提醒",
+                parent=self.root)
+        except Exception:
+            r = None
+        if r is True:
+            self._do_auto_update(info)
+        elif r is False:
+            try:
+                self.settings["skip_update_version"] = v
+                config.save_settings(self.settings)
+                self.status.set(f"已跳过 v{v}（设置 → 检查更新 可手动更新）")
+            except Exception:
+                pass
+
+    def _do_auto_update(self, info=None):
+        """自动更新：下载新版 exe → 校验 SHA256 → 退出并替换 → 自动重启（数据/登录保留）"""
+        info = info or getattr(self, "_update_info", None)
+        if not info:
+            return
+        v = info.get("version")
+        if not getattr(sys, "frozen", False):
+            self._open_release_page()
+            return
+        target = sys.executable
+        assets = info.get("assets") or {}
+        url = assets.get("WF-Assistant.exe")
+        if not url:
+            messagebox.showwarning("自动更新", "新版本没有找到可下载的程序文件，请到 GitHub Releases 手动下载。",
+                                   parent=self.root)
+            self._open_release_page()
+            return
+        upd_dir = os.path.join(config.CONFIG_DIR, "update")
+        try:
+            os.makedirs(upd_dir, exist_ok=True)
+        except Exception:
+            pass
+        tmp_path = os.path.join(upd_dir, "WF-Assistant.exe.new")
+        self.status.set(f"正在下载新版本 v{v} …")
+        config.log.info(f"自动更新：开始下载 v{v}")
+
+        def work():
+            ok, err = False, ""
+            try:
+                import hashlib
+                import update as upd
+                # ① 拿官方 SHA256 来校验大文件（镜像改不了包）：
+                #    优先用 GitHub API 返回的 asset digest（官方值，快）；没有再取 SHA256SUMS.txt（GitHub→镜像）
+                want = (info.get("digests") or {}).get("WF-Assistant.exe")
+                want = want.upper() if want else None
+                if not want:
+                    sha_url = assets.get("SHA256SUMS.txt")
+                    if sha_url:
+                        sha_txt = upd.fetch_text(sha_url, timeout=20)
+                        if sha_txt:
+                            for line in sha_txt.splitlines():
+                                parts = line.strip().split()
+                                if len(parts) >= 2 and parts[-1] == "WF-Assistant.exe":
+                                    want = parts[0].upper()
+                                    break
+                # ② 依次尝试：系统网络(GitHub) → 本机代理端口 → 国内镜像；太慢/失败 → 自动换下一个
+                plan = upd.download_plan(url)
+                errors = []
+                got_ok = False
+                for ci, item in enumerate(plan):
+                    cand = item.get("url")
+                    src = item.get("label") or ("源%d" % (ci + 1))
+                    cpx = item.get("proxies")
+                    try:
+                        self.root.after(0, lambda s=src: self.status.set(f"正在下载新版本 v{v} …（来源：{s}）"))
+                        r = requests.get(cand, timeout=20, stream=True, proxies=cpx,
+                                         headers={"User-Agent": "WF-Assistant/" + config.VERSION})
+                        r.raise_for_status()
+                        total = int(r.headers.get("content-length") or 0)
+                        got = 0
+                        last = 0.0
+                        t_start = time.time()
+                        with open(tmp_path, "wb") as f:
+                            for chunk in r.iter_content(1024 * 256):
+                                if not chunk:
+                                    continue
+                                f.write(chunk)
+                                got += len(chunk)
+                                now = time.time()
+                                if now - last > 0.5:
+                                    last = now
+                                    pct = int(got * 100 / total) if total else 0
+                                    self.root.after(0, lambda p=pct, s=src: self.status.set(
+                                        f"正在下载新版本 v{v} … {p}%（来源：{s}）"))
+                                if got < 1024 * 1024 and now - t_start > 15:
+                                    raise RuntimeError("这个源太慢（15 秒不到 1MB），换下一个")
+                                if now - t_start > 600:
+                                    raise RuntimeError("下载超时（10 分钟）")
+                        if total and got != total:
+                            raise RuntimeError(f"下载不完整（{got}/{total}）")
+                        got_ok = True
+                        break
+                    except Exception as e:
+                        errors.append(f"{src}: {str(e)[:44]}")
                         try:
-                            import webbrowser
-                            webbrowser.open("https://github.com/wyz770928792/wf-assistant/releases/latest")
+                            if os.path.exists(tmp_path):
+                                os.remove(tmp_path)
                         except Exception:
                             pass
+                        continue
+                if not got_ok:
+                    raise RuntimeError("所有下载源都失败/太慢（" + "；".join(errors[:3]) + "）")
+                # ③ 校验 SHA256（官方哈希；拿不到哈希就不冒风险）
+                if not want:
+                    raise RuntimeError("拿不到官方 SHA256 校验值（GitHub/镜像都不通），已取消以保证安全")
+                h = hashlib.sha256()
+                with open(tmp_path, "rb") as f:
+                    for b in iter(lambda: f.read(1024 * 512), b""):
+                        h.update(b)
+                if h.hexdigest().upper() != want:
+                    raise RuntimeError("新版本文件校验失败（SHA256 不匹配），已取消更新")
+                # 目标目录可写？（老版本装到 Program Files 时不可写）
+                try:
+                    probe = os.path.join(os.path.dirname(target), ".wf_write_test")
+                    with open(probe, "w") as f:
+                        f.write("ok")
+                    os.remove(probe)
+                except Exception:
+                    raise RuntimeError("当前安装目录不可写（旧版可能装到了 Program Files）：请到 GitHub Releases 下载新版安装包手动安装")
+                # 写替换脚本：等旧进程退出 → 覆盖 exe → 启动新版 → 清理
+                bat = os.path.join(upd_dir, "apply_update.bat")
+                lines = [
+                    "@echo off",
+                    "cd /d \"%~dp0\"",
+                    "set \"NEW=%~dp0WF-Assistant.exe.new\"",
+                    "set \"TARGET=%~1\"",
+                    "for /L %%i in (1,1,90) do (",
+                    "  copy /Y \"%NEW%\" \"%TARGET%\" >nul 2>&1",
+                    "  if not errorlevel 1 goto :ok",
+                    "  ping -n 2 127.0.0.1 >nul",
+                    ")",
+                    "exit /b 1",
+                    ":ok",
+                    "start \"\" \"%TARGET%\"",
+                    "del \"%NEW%\" >nul 2>&1",
+                    "del \"%~f0\" >nul 2>&1",
+                ]
+                with open(bat, "w", encoding="gbk", errors="ignore") as f:
+                    f.write("\r\n".join(lines) + "\r\n")
+                import subprocess
+                flags = 0
+                for nm in ("DETACHED_PROCESS", "CREATE_NEW_PROCESS_GROUP", "CREATE_NO_WINDOW"):
+                    flags |= getattr(subprocess, nm, 0)
+                subprocess.Popen(["cmd", "/c", bat, target], creationflags=flags,
+                                 close_fds=True, cwd=upd_dir)
+                ok = True
+            except Exception as e:
+                err = str(e)[:140]
+
+            def done():
+                if ok:
+                    config.log.info(f"自动更新：v{v} 下载完成，退出并替换重启 …")
+                    self.status.set("下载完成，正在重启到新版本…")
+                    self.root.after(400, self._quit_app)
+                else:
+                    config.log.error(f"自动更新失败：{err}")
+                    try:
+                        if os.path.exists(tmp_path):
+                            os.remove(tmp_path)
+                    except Exception:
+                        pass
+                    messagebox.showerror(
+                        "自动更新失败",
+                        f"{err}\n\n可以这样手动更新（数据/登录都保留）：\n"
+                        f"· 再试一次：设置 → 检查更新（会自动换下载源）\n"
+                        f"· 浏览器打开镜像下载：\n  gh-proxy.com/https://github.com/wyz770928792/wf-assistant/releases\n"
+                        f"· 或在 QQ 群文件 / GitHub Releases 下载最新安装包，双击安装即可",
+                        parent=self.root)
+                    self.status.set("自动更新失败")
+            self.root.after(0, done)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _manual_check_update(self):
+        """设置里的「检查更新」：有新版 → 走自动更新 / 打开下载页"""
+        def work():
+            info = None
+            try:
+                import update
+                info = update.fetch_update_info()
+            except Exception:
+                info = None
+
+            def done():
+                if info:
+                    self._update_info = info
+                    self._manual_update_check = True
+                    try:
+                        self._prompt_update(info)
+                    finally:
+                        self._manual_update_check = False
                 else:
                     messagebox.showinfo("检查更新",
                                         f"当前已是最新版本 v{config.VERSION}（或网络不通，稍后再试）。",
@@ -851,6 +1176,7 @@ class App:
             ("快捷键", ""),
             ("Ctrl+F", "聚焦当前页面的搜索框"),
             ("F5", "刷新当前页面（赏金/世界状态/商人/订单/查价·百科）"),
+            ("Ctrl + = / - / 0", "界面放大 / 缩小 / 恢复 100%（80%~150%；保存后自动重启生效，也可在 ⚙ 设置里选）"),
             ("Enter", "确认搜索 / 选中联想候选"),
             ("↑ ↓", "在联想候选中上下选择"),
             ("Esc", "关闭联想 / 清空搜索框"),
@@ -861,12 +1187,12 @@ class App:
             ("上架", "手动上架 / 截图批量上架 两个子页在顶部切换；手动上架右上角可切换「出售 / 求购」"),
             ("求购", "交易选「求购」→ 填想收的价格和数量 → 发布求购；参考区显示当前最高收价并建议 +1"),
             ("截图识别", "识别到的文字全部列出；没对上物品的也会显示原文和「可能是」，不会悄悄丢"),
-            ("赏金", "点顶部世界按钮切换；轮换时间实时更新"),
-            ("商人", "点「更新数据」同步最新官方中文名（需能访问 GitHub）"),
+            ("赏金", "点顶部世界按钮切换。每张卡片统一结构：**任务类型 + 当前轮次奖励 + 「📋 查看所有轮次奖励」按钮**（点一下只展开这一条赏金的所有轮次：A 轮 / B 轮 / C 轮分区显示，当前轮次标「← 当前轮次」；再点收起；固定奖励池的赏金按钮为「查看所有奖励」）。**每个赏金卡片开头都注明任务类型**：扎里曼（歼灭/移动防御/虚空覆涌/虚空洪流/虚空决战）、解剖圣所（歼灭/元素转换/刺杀/镜像防御/中断/生存）、霍瓦尼亚（歼灭/地狱净化/传承种收割/舞台防御/刺杀）；希图斯/福尔图娜/魔胎之境是开放地形赏金 → 标该赏金自己的类型：地球（刺杀/破坏补给/救援/回收/寻找储藏舱/解放营地）、金星（挖掘/防御/刺杀/回收神器/资源保护/歼灭）、火卫二（钥匙部件/区域防御/无尽净化/生存/挖掘/隔离库赏金）；熔城按枢纽列任务类型。每张卡片还有等级/轮次/段位要求/无尽/经验；奖励按阶段分组，颜色=稀有度，% = 该阶段内掉率（每阶段合计 100%），期望次数 ≈ 100 ÷ 概率；轮换倒计时实时"),
+            ("商人", "两列排版：第一行 = 信条武器轮换（Ergo Glast，中继站）/ 终幕武器轮换（埃莉诺，霍瓦尼亚）——武器 + 元素 + 加成% + 兑换货币，可「↻ 刷新轮换」；其后是 泰辛 / 言录使 / 瓦奇娅 / Darvo / 虚空商人；点「更新数据」同步最新官方中文名（需能访问 GitHub）"),
             ("最近", "搜索框下会显示最近查过的词，点一下直接再查"),
             ("对照表", "粘贴物品清单 → 截图 → 自动标出已入库/未入库"),
             ("遗物查询", "在查价·百科页：输入部件名查遗物，输入遗物名查掉落地点和兑换途径"),
-            ("玄骸/轮换", "玄骸搜索里：玄骸/姐妹看玩家拍卖的元素%；类型选「信条/终幕轮换」看本周商店 武器+元素+加成%（每 4 天 0 点 UTC 换）"),
+            ("玄骸搜索", "玄骸（赤毒）/ 姐妹（信条）玩家拍卖：按价格或元素%排序、元素筛选、只看幻纹；信条/终幕武器的轮换兑换已移到「商人」页最上面两张卡片（每 4 天 0 点 UTC 换）"),
             ("俗称", "支持玩家外号：刀哥/诺娃/咖喱/摸尸/蛆甲…"),
             ("在线状态", "保持软件开着就会一直保持「游戏中」；关掉软件网页变离线"),
             ("托盘", "点 × 默认最小化到托盘（后台保持在线 + 自动跟价）；右键托盘图标：显示/在线状态/自动跟价/退出"),
@@ -878,6 +1204,16 @@ class App:
             ("批量操作", "我的订单：行首勾选 → 全选 / 删除所选 / 标记所选已完成（批量删单有确认）；可导出 CSV 记账"),
             ("求购跟价", "自动跟价页可勾选「求购单也自动跟价」（跟到最高收价 +1）；跟价间隔最小 2 分钟 + 随机抖动"),
             ("托盘红点", "有成交/未读/目标价提醒时托盘图标右上角亮红点；打开窗口或点托盘「监控页」清除"),
+            ("自动更新", "启动时自动检查新版：发现 → 弹窗 →「是」自动下载+校验+重启；自动选源：系统网络(GitHub) → 探测到本机代理端口(v2rayN/Clash 等)会自动走 → 国内镜像（gh-proxy.com 等）；SHA256 按 GitHub 官方值校验；设置里可关"),
+            ("滚轮", "所有列表/详情区都支持鼠标滚轮（指针放在内容上直接滚）；也可以拖右侧滚动条"),
+            ("小屏适配", "小屏/高分屏自动放大或紧凑窗口；顶栏右侧按钮始终优先显示，窗口太窄时不会再被挤掉"),
+            ("界面缩放", "Ctrl + = 放大 / Ctrl + - 缩小 / Ctrl + 0 恢复 100%，或 ⚙ 设置里选 80%/90%/100%/110%/125%/150%；重启生效；窗口也可自由拖大 / 最大化，内容自动换行滚动"),
+            ("彻底退出", "点 × 只是最小化到托盘（图标在右下角 ^ 里，可拖到任务栏固定）；彻底退出：右键托盘图标→退出，或 ⚙ 设置→退出软件。任务管理器里 2 个 WF-Assistant 进程是单文件打包的正常结构（父+子），退出后一起消失；异常强杀留下的 _MEI 临时目录会在下次启动自动清理"),
+            ("紫卡（搜索+分析）", "输入武器名 + 选词条（或点「⭐ 推荐词条」）→ 点「🔍 查价 / 分析」：一个滚动区里，上方是词条评分 / 市场评级 / 参考价（同武器在售行情），下方是拍卖列表（一口价 / 卖家 / 词条 / 联系卖家）；截屏/剪贴板/选图片识别词条后也会自动查价+分析"),
+            ("紫卡·删词条", "每行词条下拉第一项「（不选）」= 不启用该行；想减词条：改回「（不选）」或点该行「清空」；顶部「清空词条」一次清 4 行；选「-」= 负面词条（会同时用于筛选/分析）"),
+            ("紫卡·推荐词条", "不知道买什么词条：填武器名 → 点「⭐ 推荐词条」，按武器类型自动填好 3 个热门正面词条（步枪/霰弹/手枪/空战：暴击率+暴击伤害+多重射击；近战：暴击率+暴击伤害+伤害；负面不限）→ 自动查价+分析；没有完全匹配会自动退而求其次：少一个词条 → 再少 → 任意词条（该武器最低价），并写明放宽了什么"),
+            ("紫卡·裸卡查价", "只想买一张随便词条的卡（自己洗）：填武器名、**不选任何词条** → 点「🔍 查价 / 分析」→ 裸卡查价：该武器全部紫卡在售，按一口价从低到高（第 1 条就是最低价），列出在售数 / 最低一口价 / 在线最低 / 中位价；选词条后没有完全匹配也会自动放宽：去负面 → 少最后一个正词条 → … → 任意词条"),
+            ("紫卡·求购话术", "「📢 求购话术」一键复制「【收】XX 紫卡 1 张，词条不限（我自己洗），出的带价私聊」→ 发游戏交易频道/群；warframe.market 紫卡只有卖家挂单（合约），官方没有紫卡求购单，所以求购只能在游戏内喊（汇总区会给 8 折参考价）"),
             ("联系卖家", "复制的是官网标准密语格式（/w 玩家名 Hi! I want to buy: …）+ 应用名，直接粘到游戏聊天；符合官方条款"),
             ("状态联动", "游戏运行 → 自动「游戏中」；游戏退出 → 自动「在线」（设置里可关；手动选「不可见」不会被改）"),
             ("合规", "API ≤3 次/秒、拍卖 ≤10 次/分钟、429 自动退避、UA 标识；不读写游戏内存、不模拟键鼠（只截图识别）"),
@@ -953,15 +1289,23 @@ class App:
                 self.root.withdraw()
                 if not getattr(self, "_tray_hint_shown", False):
                     self._tray_hint_shown = True
-                    self._notify("已最小化到托盘",
-                                 "后台继续保持「%s」状态和自动跟价；右键托盘图标可显示/退出。" % self.status_var.get())
+                    self._notify("已最小化到托盘（没有退出）",
+                                 "后台继续保持「%s」状态和自动跟价。要彻底退出：右键右下角 ^ 里的托盘图标 → 退出，或 ⚙ 设置 → 退出软件。" % self.status_var.get())
                 return
         except Exception:
             pass
         self._quit_app()
 
     def _quit_app(self):
-        """真正退出"""
+        """真正退出：停在线状态 → 收托盘 → 存设置 → 关窗口；main() 里还有 os._exit(0) 兜底"""
+        try:
+            self._quitting = True
+        except Exception:
+            pass
+        try:
+            config.log.info("退出：停止在线状态 / 托盘…")
+        except Exception:
+            pass
         try:
             self.ws_keeper.stop()
         except Exception:
@@ -973,11 +1317,109 @@ class App:
             pass
         try:
             self.settings["geometry"] = self.root.geometry()
+            try:
+                self.settings["window_zoomed"] = (str(self.root.state()) == "zoomed")
+            except Exception:
+                pass
+            try:
+                self.settings["geometry_zoom"] = float(getattr(self, "_zoom", 1.0) or 1.0)
+            except Exception:
+                pass
             config.save_settings(self.settings)
         except Exception:
             pass
         try:
+            self.root.quit()
+        except Exception:
+            pass
+        try:
             self.root.destroy()
+        except Exception:
+            pass
+
+    def _confirm_quit(self):
+        """设置里的「退出软件」：确认后彻底退出（不等同于点 × 最小化到托盘）"""
+        try:
+            ok = messagebox.askyesno(
+                "退出软件",
+                "确定彻底退出 WF-Assistant 吗？\n\n"
+                "· 托盘图标会消失、网页状态变离线、自动跟价停止\n"
+                "· 下次双击桌面图标可重新打开（设置/登录/订单都在）",
+                parent=self.root)
+        except Exception:
+            ok = False
+        if ok:
+            self._quit_app()
+
+    def _cleanup_residue(self):
+        """清理上次异常退出 / 强杀 留下的残留（只清我们自己的，绝不误删别人的）：
+        1) %TEMP%\\_MEI*：空目录，或带本程序标记（_wf_mei_owner.txt / data_rotation.json / rapidocr_onnxruntime）的旧解包目录
+           —— 先「改名」探测是否正被占用（占用就跳过），避免误伤正在运行的实例；当前实例自己的目录直接跳过
+        2) %LOCALAPPDATA%\\WF助手\\update\\ 里旧的 .new / .bat 更新文件
+        """
+        try:
+            import shutil
+            own = ""
+            try:
+                own = os.path.normcase(os.path.abspath(getattr(sys, "_MEIPASS", "") or ""))
+            except Exception:
+                own = ""
+            tmp = os.environ.get("TEMP") or os.environ.get("TMP") or ""
+            if tmp and os.path.isdir(tmp):
+                now = time.time()
+                for name in os.listdir(tmp):
+                    low = name.upper()
+                    if not low.startswith("_MEI"):
+                        continue
+                    pth = os.path.join(tmp, name)
+                    try:
+                        if not os.path.isdir(pth):
+                            continue
+                        if name.lower().endswith(".wfdel"):          # 上次清理到一半的
+                            shutil.rmtree(pth, ignore_errors=True)
+                            continue
+                        if own and os.path.normcase(os.path.abspath(pth)) == own:
+                            continue
+                        try:
+                            if now - os.stat(pth).st_mtime < 90:      # 刚创建的，可能正在启动，跳过
+                                continue
+                        except Exception:
+                            continue
+                        files, empty, ours = 0, True, False
+                        for dp, dn, fn in os.walk(pth):
+                            if fn:
+                                empty = False
+                                files += len(fn)
+                                if "_wf_mei_owner.txt" in fn or "data_rotation.json" in fn:
+                                    ours = True
+                            if not ours and "rapidocr_onnxruntime" in dn:
+                                ours = True
+                            if files > 800:
+                                break
+                        if not empty and not ours:
+                            continue                                    # 别的程序（非本软件）的 _MEI，不动
+                        # 改名探测：正被占用（有进程在跑）→ 改名失败 → 跳过，绝不误删
+                        gone = pth + ".wfdel"
+                        try:
+                            os.rename(pth, gone)
+                        except Exception:
+                            continue
+                        shutil.rmtree(gone, ignore_errors=True)
+                        config.log.info(f"清理残留临时目录：{name}")
+                    except Exception:
+                        continue
+            upd = os.path.join(config.CONFIG_DIR, "update")
+            if os.path.isdir(upd):
+                now = time.time()
+                for fn in os.listdir(upd):
+                    pth = os.path.join(upd, fn)
+                    try:
+                        if os.path.isfile(pth) and fn.lower().endswith((".new", ".bat")) \
+                                and now - os.path.getmtime(pth) > 600:
+                            os.remove(pth)
+                            config.log.info(f"清理残留更新文件：{fn}")
+                    except Exception:
+                        continue
         except Exception:
             pass
 
@@ -1031,6 +1473,12 @@ class App:
             self.root.deiconify()
             self.root.lift()
             self.root.focus_force()
+        except Exception:
+            pass
+        try:
+            if getattr(self, "_pending_update", None):
+                info = self._pending_update
+                self.root.after(800, lambda: self._prompt_update(info))
         except Exception:
             pass
 
@@ -1672,10 +2120,75 @@ class App:
         self.root.after(0, self._refresh_watch_tab_if_visible)
 
     # ---------- 设置 / 开机自启 ----------
+    ZOOM_STEPS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5]
+
+    def _zoom_step(self, direction):
+        """Ctrl + = / Ctrl + - / Ctrl + 0：界面放大 / 缩小 / 恢复 100%"""
+        try:
+            cur = float(self.settings.get("ui_scale", 1.0) or 1.0)
+        except Exception:
+            cur = 1.0
+        if direction == 0:
+            nxt = 1.0
+        elif direction > 0:
+            nxt = next((z for z in self.ZOOM_STEPS if z > cur + 0.001), self.ZOOM_STEPS[-1])
+        else:
+            nxt = next((z for z in reversed(self.ZOOM_STEPS) if z < cur - 0.001), self.ZOOM_STEPS[0])
+        if abs(nxt - cur) < 0.001:
+            self.status.set(f"界面缩放已是 {int(round(cur * 100))}%（Ctrl+= 放大 / Ctrl+- 缩小 / Ctrl+0 恢复 100%）")
+            return "break"
+        self._set_ui_scale(nxt)
+        return "break"
+
+    def _set_ui_scale(self, us):
+        """设置界面缩放：写入 config → 询问是否自动重启生效"""
+        try:
+            us = round(max(0.75, min(1.6, float(us))), 2)
+        except Exception:
+            us = 1.0
+        pct = int(round(us * 100))
+        self.settings["ui_scale"] = us
+        try:
+            config.save_settings(self.settings)
+        except Exception:
+            pass
+        self.status.set(f"界面缩放已设为 {pct}%（重启后生效）")
+        ok = messagebox.askyesno(
+            "界面缩放",
+            f"界面缩放已设为 {pct}%（之后可随时 Ctrl + = 放大 / Ctrl + - 缩小 / Ctrl + 0 恢复 100%）。\n"
+            "需要重启软件才生效 —— 现在自动重启吗？\n（选「否」则下次手动打开时生效）",
+            parent=self.root)
+        if ok:
+            self._relaunch_app()
+
+    def _relaunch_app(self):
+        """保存设置后自动重启（等旧进程退出再启动，避免单实例互斥拦截）"""
+        try:
+            if not getattr(sys, "frozen", False):
+                messagebox.showinfo("界面缩放", "已保存。当前是源码模式，请手动关闭后重新打开才会生效。",
+                                    parent=self.root)
+                return
+            exe = sys.executable
+            bat = os.path.join(os.environ.get("TEMP", "."), "wf_relaunch.bat")
+            lines = ["@echo off", "ping -n 3 127.0.0.1 >nul", f'start "" "{exe}"', 'del "%~f0" >nul 2>&1']
+            with open(bat, "w", encoding="gbk", errors="ignore") as f:
+                f.write("\r\n".join(lines) + "\r\n")
+            import subprocess
+            flags = 0
+            for nm in ("DETACHED_PROCESS", "CREATE_NEW_PROCESS_GROUP", "CREATE_NO_WINDOW"):
+                flags |= getattr(subprocess, nm, 0)
+            subprocess.Popen(["cmd", "/c", bat], creationflags=flags, close_fds=True,
+                             cwd=os.environ.get("TEMP", "."))
+            self.status.set("正在以新界面缩放重新打开…")
+            self.root.after(300, self._quit_app)
+        except Exception as e:
+            messagebox.showwarning("界面缩放", f"自动重启失败（{str(e)[:50]}），请手动关闭后重新打开。",
+                                   parent=self.root)
+
     def show_settings(self):
         win = tk.Toplevel(self.root)
         win.title("设置")
-        win.geometry("520x510")
+        win.geometry("560x600")
         win.configure(bg="#f5f6f8")
         win.transient(self.root)
         win.attributes("-topmost", True)
@@ -1704,17 +2217,42 @@ class App:
         cb(v_watch, "订单成交 / 未读通知提醒",
            "每 2 分钟检查：订单被买走（从我的订单消失）、WM 未读私聊/通知增加 → 托盘气泡 + 提示音。")
         cb(v_sound, "提醒时响一声", "")
+        v_upd = tk.BooleanVar(value=bool(self.settings.get("auto_update", True)))
+        cb(v_upd, "自动检查更新（发现新版弹窗提示 · 一键自动更新）",
+           "启动时检查 GitHub 最新版；选「是」会自动下载、校验、重启，设置/登录/订单都保留。"
+           "选「否」可跳过该版本，之后点下面「检查更新」手动更新。")
         v_game = tk.BooleanVar(value=bool(self.settings.get("auto_status_game", True)))
         cb(v_game, "游戏进程联动在线状态",
            "检测到 Warframe 运行 → 自动切「游戏中」；游戏退出 → 自动切「在线」（手动选的「不可见」不动）。"
            "官方条款：不在游戏里却挂「游戏中」可能被举报，建议开着。")
 
+        zrow = tk.Frame(body, bg="#f5f6f8")
+        zrow.pack(fill="x", pady=(10, 0))
+        tk.Label(zrow, text="界面缩放：", bg="#f5f6f8", fg="#1f2937",
+                 font=("Microsoft YaHei UI", 9)).pack(side="left")
+        _cur_z = int(round(float(self.settings.get("ui_scale", 1.0) or 1.0) * 100))
+        zvar = tk.StringVar(value=f"{_cur_z}%")
+        ttk.Combobox(zrow, textvariable=zvar, state="readonly", width=6,
+                     values=["80%", "90%", "100%", "110%", "125%", "150%"], takefocus=0).pack(side="left", padx=4)
+        tk.Label(zrow, text="重启生效；也可 Ctrl + = 放大 / Ctrl + - 缩小 / Ctrl + 0 恢复 100%",
+                 bg="#f5f6f8", fg="#6b7280", font=("Microsoft YaHei UI", 8)).pack(side="left")
+        tk.Label(body, text="窗口可自由拖动放大 / 最大化，位置和大小会自动记住；字/界面太大或太小就调界面缩放（放大后滚动查看，或 90% 一屏看更多）",
+                 bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 8), wraplength=480,
+                 justify="left").pack(anchor="w", pady=(4, 0))
+
         def save():
+            try:
+                new_z = int(zvar.get().replace("%", "")) / 100.0
+            except Exception:
+                new_z = float(self.settings.get("ui_scale", 1.0) or 1.0)
+            old_z = float(self.settings.get("ui_scale", 1.0) or 1.0)
+            self.settings["ui_scale"] = new_z
             self.settings["minimize_to_tray"] = bool(v_tray.get())
             self.settings["autostart"] = bool(v_auto.get())
             self.settings["watch_notify"] = bool(v_watch.get())
             self.settings["notify_sound"] = bool(v_sound.get())
             self.settings["auto_status_game"] = bool(v_game.get())
+            self.settings["auto_update"] = bool(v_upd.get())
             config.save_settings(self.settings)
             self._game_prev = None
             msg = "设置已保存"
@@ -1725,6 +2263,8 @@ class App:
                 msg += f"；开机自启设置失败：{str(e)[:40]}"
             self.status.set(msg)
             win.destroy()
+            if abs(new_z - old_z) > 0.001:
+                self.root.after(150, lambda z=new_z: self._set_ui_scale(z))
 
         ttk.Button(win, text="保存", command=save, style="Accent.TButton").pack(pady=(12, 6))
         brow = tk.Frame(win, bg="#f5f6f8")
@@ -1732,6 +2272,7 @@ class App:
         ttk.Button(brow, text="检查更新", command=self._manual_check_update).pack(side="left", padx=4)
         ttk.Button(brow, text="打开数据文件夹", command=lambda: self._open_path(config.CONFIG_DIR)).pack(side="left", padx=4)
         ttk.Button(brow, text="打开日志", command=lambda: self._open_path(os.path.join(config.CONFIG_DIR, "app.log"))).pack(side="left", padx=4)
+        ttk.Button(brow, text="退出软件", command=self._confirm_quit).pack(side="left", padx=(14, 4))
 
     def _apply_autostart(self, enable):
         r"""开机自启：写/删 HKCU\Software\Microsoft\Windows\CurrentVersion\Run 的 WFAssistant 项"""
@@ -1872,10 +2413,7 @@ class App:
         canvas.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         self._price_canvas = canvas
-        # 滚轮滚动（鼠标在详情区时）
-        canvas.bind("<Enter>", lambda e: canvas.bind_all(
-            "<MouseWheel>", lambda ev: canvas.yview_scroll(int(-ev.delta / 120), "units")))
-        canvas.bind("<Leave>", lambda e: canvas.unbind_all("<MouseWheel>"))
+        # 滚轮：统一由 _on_mousewheel 处理（全局绑定）
         # 价格区
         self.price_result_label = tk.Label(self.price_inner, text="查询结果",
                                            bg="#f5f6f8", fg="#374151",
@@ -2589,106 +3127,530 @@ class App:
         sb.pack(side="right", fill="y")
         return f
 
-    # ---------- 紫卡搜索 ----------
+    # ---------- 紫卡（搜索 + 分析 合并） ----------
     def build_riven_tab(self, parent):
+        """紫卡：输入武器 + 选词条（或点⭐推荐词条）→ 一次查询同时出「评分/参考价」和「拍卖列表」"""
         f = ttk.Frame(parent)
         top = ttk.Frame(f); top.pack(fill="x", padx=10, pady=(10, 2))
-        ttk.Label(top, text="武器名（如 Rubico / rubico / 枢机）：").pack(side="left")
+        ttk.Label(top, text="武器：").pack(side="left")
         self.riven_entry = ttk.Entry(top, width=24)
-        self.riven_entry.pack(side="left", fill="x", expand=True)
-        self.riven_entry.bind("<Return>", lambda e: self._weapon_enter(self.riven_entry, self.do_riven_search))
-        ttk.Button(top, text="搜索紫卡", command=self.do_riven_search,
+        self.riven_entry.pack(side="left")
+        self.riven_entry.bind("<Return>", lambda e: self._weapon_enter(self.riven_entry, self.do_riven_query))
+        ttk.Button(top, text="🔍 查价 / 分析", command=self.do_riven_query,
                    style="Accent.TButton").pack(side="left", padx=6)
-        # 词条筛选：3 正 1 负
-        names = ["不限"]
+        ttk.Button(top, text="⭐ 推荐词条", command=self.do_riven_recommend).pack(side="left", padx=(0, 2))
+        ttk.Button(top, text="清空词条", command=self._clear_ra_rows).pack(side="left", padx=2)
+        ttk.Button(top, text="📢 求购话术", command=self._copy_riven_wtb).pack(side="left", padx=2)
+        shot_row = ttk.Frame(f); shot_row.pack(fill="x", padx=10, pady=(2, 0))
+        self._add_weapon_suggest(f, self.riven_entry, api.riven_weapons, before=shot_row)
+        ttk.Button(shot_row, text="📷 截图识别", command=self.do_riven_shot).pack(side="left")
+        ttk.Button(shot_row, text="📋 从剪贴板", command=self.do_riven_clip).pack(side="left", padx=6)
+        ttk.Button(shot_row, text="📁 选图片", command=self.do_riven_file).pack(side="left")
+        tk.Label(shot_row, text="（截图 → 自动填词条 → 自动查价 + 分析）", bg="#f5f6f8",
+                 fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(side="left", padx=8)
+        self.riven_state = tk.StringVar(
+            value="输入武器名 → 点「🔍 查价 / 分析」：不选词条 = 看该武器全部紫卡在售（最低价优先）；选了词条 = 评分/参考价 + 拍卖；点「⭐ 推荐词条」自动填热门词条")
+        self.ra_state = self.riven_state          # 分析逻辑沿用 ra_state，指向同一个状态栏
+        self.riven_state_lbl = tk.Label(f, textvariable=self.riven_state, bg="#f5f6f8", fg="#9ca3af",
+                                        font=("Microsoft YaHei UI", 9), anchor="w", justify="left")
+        self.riven_state_lbl.pack(anchor="w", padx=10)
+        try:
+            f.bind("<Configure>", lambda e: self.riven_state_lbl.configure(wraplength=max(240, e.width - 24)), add="+")
+        except Exception:
+            pass
+        # 词条（同一套：既当拍卖筛选，也当分析输入；第 4 行可放负面）
+        box = ttk.Frame(f); box.pack(fill="x", padx=10, pady=(4, 2))
+        names = []
+        self.ra_zh_by_slug = {}
         self.riven_attr_map = {}
         try:
             for a in api.riven_attributes():
-                zh = api.weapon_name(a)
-                if zh:
-                    names.append(zh)
-                    self.riven_attr_map[zh] = a.get("slug")
+                zh_a = api.weapon_name(a)
+                names.append((zh_a, a.get("slug")))
+                if zh_a:
+                    self.ra_zh_by_slug[a.get("slug")] = zh_a
+                    self.riven_attr_map[zh_a] = a.get("slug")
         except Exception:
             pass
-        bar = ttk.Frame(f); bar.pack(fill="x", padx=10, pady=(2, 0))
-        self._add_weapon_suggest(f, self.riven_entry, api.riven_weapons, before=bar)
-        ttk.Label(bar, text="正面：").pack(side="left")
-        self.riven_pos = []
-        for i in range(3):
-            cb = ttk.Combobox(bar, state="readonly", width=11, values=names, takefocus=0)
-            cb.pack(side="left", padx=(0, 4))
-            cb.bind("<<ComboboxSelected>>", self._combo_done)
+        self.ra_rows = []
+        for i in range(4):
+            row = ttk.Frame(box); row.pack(fill="x", pady=1)
+            ttk.Label(row, text=f"词条{i+1}：", width=7, anchor="w").pack(side="left")
+            # 第 0 项「（不选）」= 不启用这一行
+            cb = ttk.Combobox(row, state="readonly", width=20,
+                              values=["（不选）"] + [n for n, s in names], takefocus=0)
             cb.current(0)
-            self.riven_pos.append(cb)
-        ttk.Label(bar, text="  负面：").pack(side="left")
-        self.riven_neg = ttk.Combobox(bar, state="readonly", width=11,
-                                      values=["不限", "无负面"] + names[1:], takefocus=0)
-        self.riven_neg.pack(side="left")
-        self.riven_neg.current(0)
-        self.riven_neg.bind("<<ComboboxSelected>>", self._combo_done)
-        self.riven_state = tk.StringVar(value="按价格从低到高，展示前 50 条")
-        tk.Label(f, textvariable=self.riven_state, bg="#f5f6f8", fg="#9ca3af",
-                 font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=10)
-        head = ttk.Frame(f); head.pack(fill="x", padx=10, pady=(4, 0))
+            cb.pack(side="left")
+            pos = tk.StringVar(value="+")
+            ttk.Combobox(row, textvariable=pos, state="readonly", width=3,
+                         values=["+", "-"], takefocus=0).pack(side="left", padx=4)
+            ttk.Label(row, text="数值：").pack(side="left")
+            val = ttk.Entry(row, width=8)
+            val.pack(side="left")
+            rinfo = {"cb": cb, "pos": pos, "val": val, "names": names}
+            cb.bind("<<ComboboxSelected>>", lambda e, rr=rinfo: self._ra_row_changed(rr))
+            ttk.Button(row, text="清空", width=4,
+                       command=lambda rr=rinfo: self._ra_row_clear(rr)).pack(side="left", padx=(6, 0))
+            self.ra_rows.append(rinfo)
+        nrow = ttk.Frame(box); nrow.pack(fill="x", pady=(1, 0))
+        ttk.Label(nrow, text="", width=7).pack(side="left")
+        self.riven_no_neg = tk.BooleanVar(value=False)
+        ttk.Checkbutton(nrow, text="只看无负面", variable=self.riven_no_neg).pack(side="left")
+        tk.Label(nrow, text="（词条里选了「-」就按那个负面筛选；没选负面默认不限负面；数值只用于分析展示，可留空）",
+                 bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(side="left", padx=8)
+        # 结果区：一个滚动区 —— 上=评分/参考价分析，下=拍卖列表
+        outer = tk.Frame(f, bg="#ffffff", bd=1, relief="solid")
+        outer.pack(fill="both", expand=True, padx=10, pady=(6, 10))
+        rv_canvas = tk.Canvas(outer, highlightthickness=0, bg="#ffffff")
+        rv_sb = ttk.Scrollbar(outer, orient="vertical", command=rv_canvas.yview)
+        self.riven_result_frame = tk.Frame(rv_canvas, bg="#ffffff")
+        self.riven_result_frame.bind(
+            "<Configure>",
+            lambda e: rv_canvas.configure(scrollregion=rv_canvas.bbox("all")))
+        rv_win = rv_canvas.create_window((0, 0), window=self.riven_result_frame, anchor="nw")
+        rv_canvas.bind("<Configure>", lambda e, w=rv_win: rv_canvas.itemconfigure(w, width=e.width))
+        rv_canvas.configure(yscrollcommand=rv_sb.set)
+        rv_canvas.pack(side="left", fill="both", expand=True)
+        rv_sb.pack(side="right", fill="y")
+        self._riven_canvas = rv_canvas
+        # 分析区（顶部）
+        self.ra_result_frame = tk.Frame(self.riven_result_frame, bg="#ffffff")
+        self.ra_result_frame.pack(fill="x")
+        self._ra_hint_lbl = tk.Label(
+            self.ra_result_frame,
+            text="🔍 输入武器名 → 点「🔍 查价 / 分析」\n"
+                 "· 不选词条 = 裸卡查价：该武器全部紫卡在售，按一口价从低到高（随便买一张自己洗 → 选这个）\n"
+                 "· 选了词条（或点「⭐ 推荐词条」）= 评分 / 参考价 + 拍卖；没完全匹配会自动放宽（去负面 → 少词条 → 任意词条）并说明\n"
+                 "· 「📢 求购话术」：复制收任意词条紫卡的话术，发游戏交易频道 / 群",
+            bg="#ffffff", fg="#9ca3af", justify="left",
+            font=("Microsoft YaHei UI", 9))
+        self._ra_hint_lbl.grid(row=0, column=0, columnspan=3, sticky="w", padx=10, pady=10)
+
+        def _hint_wrap(e):
+            try:
+                if getattr(self, "_ra_hint_lbl", None) is not None:
+                    self._ra_hint_lbl.configure(wraplength=max(240, e.width - 24))
+            except Exception:
+                pass
+        try:
+            self.ra_result_frame.bind("<Configure>", _hint_wrap, add="+")
+        except Exception:
+            pass
+        self.ra_cols = []
+        for i in range(3):
+            col = tk.Frame(self.ra_result_frame, bg="#ffffff")
+            col.grid(row=1, column=i, sticky="nsew", padx=10, pady=6)
+            self.ra_result_frame.columnconfigure(i, weight=1)
+            self.ra_cols.append(col)
+        # 拍卖列表区（下面；有结果时才显示）
+        self.riven_list_area = tk.Frame(self.riven_result_frame, bg="#ffffff")
+        self.riven_list_title = tk.Label(self.riven_list_area,
+                                         text="🔨 拍卖列表（按价格从低到高，前 50 条，游戏中优先）",
+                                         bg="#ffffff", fg="#1f2937",
+                                         font=("Microsoft YaHei UI", 10, "bold"))
+        self.riven_list_title.pack(anchor="w", padx=10, pady=(8, 2))
+        head = ttk.Frame(self.riven_list_area)
+        head.pack(fill="x", padx=10, pady=(2, 2))
         self._riven_cols(head, ["价格", "卖家", "紫卡名", "词条", ""], bold=True)
-        frame = ttk.Frame(f); frame.pack(fill="both", expand=True, padx=10, pady=(0, 8))
-        canvas = tk.Canvas(frame, highlightthickness=0, bg="#f5f6f8")
-        sb = ttk.Scrollbar(frame, orient="vertical", command=canvas.yview)
-        self.riven_inner = ttk.Frame(canvas)
-        self.riven_inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        win_riven_inner = canvas.create_window((0, 0), window=self.riven_inner, anchor="nw")
-        canvas.bind('<Configure>', lambda e, w=win_riven_inner: canvas.itemconfigure(w, width=e.width))
-        canvas.configure(yscrollcommand=sb.set)
-        canvas.pack(side="left", fill="both", expand=True)
-        sb.pack(side="right", fill="y")
+        self.riven_inner = ttk.Frame(self.riven_list_area)
+        self.riven_inner.pack(fill="x", padx=10, pady=(0, 8))
         return f
 
-    def do_riven_search(self):
+    def _riven_fill_rows(self, pos_slugs, neg_slug=None):
+        """把 4 行词条填成指定 slug（正面在前，负面放最后；其余（不选））"""
+        try:
+            for r in self.ra_rows:
+                self._ra_row_clear(r)
+
+            def put(i, target, sign):
+                if i >= len(self.ra_rows):
+                    return
+                r = self.ra_rows[i]
+                names = r.get("names") or []
+                for j, (z, sl) in enumerate(names):
+                    if sl == target:
+                        r["cb"].current(j + 1)
+                        r["pos"].set(sign)
+                        return
+
+            i = 0
+            for sl in (pos_slugs or [])[:3]:
+                put(i, sl, "+")
+                i += 1
+            if neg_slug and i < 4:
+                put(i, neg_slug, "-")
+        except Exception:
+            pass
+
+    def _riven_rows_stats(self):
+        """从 4 行词条收集：[(slug, positive, value)]"""
+        stats = []
+        for r in self.ra_rows:
+            idx = r["cb"].current()
+            if idx <= 0:                     # -1=没选；0=「（不选）」
+                continue
+            zh, slug = r["names"][idx - 1]
+            positive = r["pos"].get() == "+"
+            try:
+                value = float(r["val"].get() or 0)
+            except Exception:
+                value = 0
+            stats.append((slug, positive, value))
+        return stats
+
+    @staticmethod
+    def _riven_relax_plan(pos, neg):
+        """紫卡查价放宽顺序：完全匹配 → 去掉负面 → 依次少最后一个正词条 → 任意词条（最低价）。
+        尽量保留用户 / 推荐选的前面词条（词条按重要度从前往后）。返回 [(pos, neg, 说明)]"""
+        pos = list(pos or [])
+        neg = list(neg) if neg else None
+        seen, out = set(), []
+
+        def add(p, n, desc):
+            key = (tuple(p), tuple(n) if n else None)
+            if key in seen:
+                return
+            seen.add(key)
+            out.append((list(p), n, desc))
+
+        if not pos and not neg:
+            return [([], None, "任意词条（最低价）")]
+        if neg:
+            add(pos, neg, "完全匹配")
+            add(pos, None, "去掉负面筛选")
+        else:
+            add(pos, None, "完全匹配")
+        for k in range(len(pos) - 1, 0, -1):
+            add(pos[:k], None, "去掉 " + "、".join(pos[k:]))
+        add([], None, "任意词条（最低价）")
+        return out
+
+    def _riven_search_relaxed(self, slug, pos, neg):
+        """按放宽顺序搜紫卡拍卖：返回 (used_pos, used_neg, aucs, note, relaxed)"""
+        plans = self._riven_relax_plan(pos, neg)
+        for i, (p, n, desc) in enumerate(plans):
+            aucs = api.search_auctions("riven", slug, "price_asc",
+                                       positive_stats=p or None, negative_stats=n)
+            if aucs:
+                note = "" if i == 0 else ("没有完全匹配 → 已放宽：" + desc)
+                return p, (n[0] if n else None), aucs, note, (i > 0)
+        return [], None, [], "", False
+
+    def _show_riven_naked_summary(self, slug, zh_name, rtype, aucs):
+        """裸卡查价（不筛词条）：在分析区显示该武器紫卡整体行情 + 购买 / 求购建议"""
+        try:
+            if getattr(self, "_ra_hint_lbl", None) is not None:
+                self._ra_hint_lbl.destroy()
+                self._ra_hint_lbl = None
+        except Exception:
+            pass
+        for col in self.ra_cols:
+            for w in col.winfo_children():
+                w.destroy()
+
+        def put(col, text, color="#1f2937", bold=False, size=9, wrap=205):
+            tk.Label(col, text=text, bg="#ffffff", fg=color, anchor="w",
+                     justify="left", wraplength=wrap,
+                     font=("Microsoft YaHei UI", size, "bold" if bold else "normal")).pack(anchor="w", pady=0)
+
+        TYPE_ZH = {"rifle": "步枪", "shotgun": "霰弹枪", "pistol": "手枪", "melee": "近战", "archgun": "空战"}
+        direct = [a for a in aucs if a.get("is_direct_sell") and a.get("buyout_price")]
+        prices = sorted(float(a["buyout_price"]) for a in direct)
+        online = [a for a in direct if self._status_rank(a) <= 1]
+        online_prices = sorted(float(a["buyout_price"]) for a in online)
+        c0, c1, c2 = self.ra_cols
+        put(c0, "基本信息", "#6b7280", True)
+        put(c0, f"武器：{zh_name}", bold=True, size=10)
+        put(c0, f"类型：{TYPE_ZH.get(rtype, rtype)}")
+        put(c0, "模式：裸卡查价（不筛词条）", "#1d6fa5", True)
+        put(c0, "不选任何词条直接查价 → 看该武器全部紫卡在售，按价格从低到高；词条不满意可以买回来自己洗",
+            "#6b7280", size=8)
+        capped = len(aucs) >= 100
+        put(c1, "在售行情（不筛词条）", "#6b7280", True)
+        put(c1, f"在售 {'100+' if capped else len(aucs)} 条（一口价 {len(direct)} 条{'，仅前100条' if capped else ''}）", bold=True, size=10)
+        low_price = None
+        if prices:
+            low_price = prices[0]
+            put(c1, f"最低一口价：{prices[0]:g}p", "#16a34a", True, 13)
+            put(c1, f"在线/游戏中最低：{online_prices[0]:g}p" if online_prices
+                else "在线/游戏中最低：暂无（都是离线卖家）", "#374151")
+            put(c1, f"{'前100条中位价' if capped else '中位价'}：{prices[len(prices) // 2]:g}p · 最高：{prices[-1]:g}p", "#374151", size=8)
+            low = [a for a in direct if float(a.get("buyout_price") or 0) == prices[0]]
+            if low:
+                a0 = low[0]
+                ow = a0.get("owner") or {}
+                it0 = a0.get("item") or {}
+                put(c1, f"最低价卖家：{ow.get('ingame_name', '?')}（{self._st_zh(ow.get('status'))}）· {it0.get('name', '?')} 洗{it0.get('re_rolls', '?')}",
+                    "#6b7280", size=8)
+        else:
+            put(c1, "暂无一口价在售", "#9ca3af")
+        put(c2, "怎么最便宜拿到一张", "#6b7280", True)
+        put(c2, "① 直接买最低价：下面列表第 1 条就是最低一口价（列表按价格从低到高，卖家后面带状态）→ 点「联系卖家」复制密语",
+            size=9)
+        put(c2, "② 想再压价 / 没合适的：点上方「📢 求购话术」→ 发游戏交易频道或群里收「任意词条、自己洗」", size=9)
+        if low_price:
+            put(c2, f"求购参考价：≈ {max(1, int(low_price * 0.8))}p（最低一口价 {low_price:g}p 的 8 折，急收可加价）",
+                "#374151", size=8)
+        put(c2, "⚠ warframe.market 紫卡只有卖家挂单（合约），官方没有紫卡求购单 → 求购只能游戏内频道 / 群里喊",
+            "#9ca3af", size=8)
+        self._ra_last_state = "裸卡查价（不筛词条）"
+
+    def _copy_riven_wtb(self):
+        """复制紫卡求购话术（WM 紫卡只有卖家挂单，没有求购单；求购发游戏交易频道 / 群）"""
+        name = self.riven_entry.get().strip()
+        if not name:
+            messagebox.showinfo("求购话术", "先在「武器名」里填想收的紫卡武器（如 沙皇 / 布拉玛），再点「📢 求购话术」。",
+                                parent=self.root)
+            return
+        zh = name
+        try:
+            weapons = api.riven_weapons()
+            slug = self._resolve_weapon_slug(name, weapons)
+            for w in weapons:
+                if w.get("slug") == slug:
+                    zh = api.weapon_name(w, "zh-hans") or api.weapon_name(w) or name
+                    break
+        except Exception:
+            pass
+        msg = f"【收】{zh} 紫卡 1 张，词条不限（我自己洗），出的带价私聊，谢谢！"
+        try:
+            self._copy(msg)
+            self.status.set("已复制求购话术：" + msg)
+        except Exception:
+            pass
+
+    def do_riven_query(self):
+        """🔍 查价 / 分析：
+        · 不选词条（只填武器）→ 裸卡查价：该武器全部紫卡在售，按一口价从低到高（买张随便词条的最低价）
+        · 选了词条 → 评分/参考价 + 拍卖；没有完全匹配就退而求其次（去负面 → 少一个词条 → … → 任意词条）"""
         name = self.riven_entry.get().strip()
         if not name:
             messagebox.showwarning("提示", "请输入武器名"); return
-        # 收集词条筛选
-        pos = []
-        for cb in self.riven_pos:
-            v = cb.get()
-            if v and v != "不限":
-                s = self.riven_attr_map.get(v)
-                if s and s not in pos:
-                    pos.append(s)
-        neg_sel = self.riven_neg.get()
-        neg = None
-        if neg_sel == "无负面":
-            neg = ["none"]
-        elif neg_sel and neg_sel != "不限":
-            s = self.riven_attr_map.get(neg_sel)
-            if s:
-                neg = [s]
-        self.riven_state.set("搜索中...")
+        stats = self._riven_rows_stats()
+        naked = not stats
+        pos, negs = [], []
+        for slug, positive, _v in stats:
+            if positive:
+                if slug not in pos:
+                    pos.append(slug)
+            else:
+                if slug not in negs:
+                    negs.append(slug)
+        neg = negs[:1] if negs else (["none"] if getattr(self, "riven_no_neg", None) is not None
+                                    and self.riven_no_neg.get() else None)
+        self._riven_rec_note = ""
+        self._ra_last_state = ""
+        self.riven_state.set("正在查该武器紫卡最低价（不筛词条）…" if naked
+                             else "查询中...（没有完全匹配会自动退而求其次）")
+
         def work():
-            slug = self._resolve_weapon_slug(name, api.riven_weapons())
+            weapons = api.riven_weapons()
+            slug = self._resolve_weapon_slug(name, weapons)
             if not slug:
                 self.root.after(0, lambda: self.riven_state.set("没找到这个紫卡武器，换个写法试试"))
                 return
+            rtype = "rifle"
+            zh_name = name
+            for w in weapons:
+                if w.get("slug") == slug:
+                    rtype = w.get("rivenType") or "rifle"
+                    zh_name = api.weapon_name(w, "zh-hans") or api.weapon_name(w) or name
+                    break
+            import riven_analysis
+            if naked:
+                try:
+                    aucs = api.search_auctions("riven", slug, "price_asc")
+                except api.RateLimitError as e:
+                    self.root.after(0, lambda m=str(e): self.riven_state.set(m)); return
+                except Exception as e:
+                    self.root.after(0, lambda m=f"搜索失败：{str(e)[:50]}": self.riven_state.set(m)); return
+
+                def show_naked():
+                    self._riven_rec_note = ""
+                    self._show_riven_naked_summary(slug, zh_name, rtype, aucs)
+                    self._show_riven(aucs, slug, price_order=True)
+                    if aucs:
+                        direct = [a for a in aucs if a.get("is_direct_sell") and a.get("buyout_price")]
+                        if direct:
+                            best = min(direct, key=lambda a: (float(a.get("buyout_price") or 0), self._status_rank(a)))
+                            seller = (best.get("owner") or {}).get("ingame_name", "?")
+                            stt = (best.get("owner") or {}).get("status") or "offline"
+                            self.riven_state.set(
+                                f"{zh_name} · 裸卡查价（不筛词条）｜ 在售 {len(aucs)}{'+' if len(aucs) >= 100 else ''} 条 · 最低一口价 {best.get('buyout_price')}p"
+                                f"（{seller}·{self._st_zh(stt)}）｜ 前 50 条按价格从低到高")
+                        else:
+                            self.riven_state.set(f"{zh_name} · 裸卡查价（不筛词条）｜ 在售 {len(aucs)} 条（暂无一口价，见下方竞价）")
+                    else:
+                        self.riven_state.set(f"{zh_name}：没有在售紫卡 —— 点「📢 求购话术」复制去交易频道/群里收")
+                    try:
+                        self._riven_canvas.yview_moveto(0)
+                    except Exception:
+                        pass
+                self.root.after(0, show_naked)
+                return
+            # ---- 选了词条：按放宽顺序找在售 ----
             try:
-                aucs = api.search_auctions("riven", slug, "price_asc",
-                                           positive_stats=pos or None, negative_stats=neg)
+                used_pos, used_neg, aucs, note, relaxed = self._riven_search_relaxed(slug, pos, neg)
             except api.RateLimitError as e:
-                self.root.after(0, lambda m=str(e): self.riven_state.set(m))
-                return
+                self.root.after(0, lambda m=str(e): self.riven_state.set(m)); return
             except Exception as e:
-                self.root.after(0, lambda m=f"搜索失败：{str(e)[:50]}": self.riven_state.set(m))
-                return
-            self.root.after(0, lambda: self._show_riven(aucs, slug))
+                self.root.after(0, lambda m=f"搜索失败：{str(e)[:50]}": self.riven_state.set(m)); return
+            used_stats = [(s, True, 0.0) for s in (used_pos or [])]
+            if used_neg and used_neg != "none" and used_neg not in [x[0] for x in used_stats]:
+                used_stats.append((used_neg, False, 0.0))
+            res = riven_analysis.analyze(rtype, used_stats) if used_stats else None
+            pref = None
+            if res is not None:
+                try:
+                    pref = api.riven_price_ref(
+                        slug, used_pos or None,
+                        [used_neg] if used_neg and used_neg != "none" else None)
+                    if pref:
+                        base = pref.get("buyout_med") or pref.get("buyout_min")
+                        if base:
+                            factor = 1.0 if pref.get("basis") == "exact" else 0.85
+                            if used_neg and used_neg != "none":
+                                bad = [n for n in [used_neg] if n not in riven_analysis.DUMP]
+                                if bad:
+                                    factor *= 0.7
+                            pref["recommend"] = max(1, int(round(base * factor)))
+                except api.RateLimitError:
+                    pref = None
+                except Exception:
+                    pref = None
+            self._riven_rec_note = note
+
+            def show():
+                try:
+                    if res is not None:
+                        self._show_riven_analysis(slug, rtype, res, pref)
+                    else:
+                        self._show_riven_naked_summary(slug, zh_name, rtype, aucs)
+                except Exception:
+                    pass
+                try:
+                    self._show_riven(aucs, slug, price_order=(res is None))
+                except Exception:
+                    pass
+                if not aucs:
+                    self.riven_state.set((note + " ｜ " if note else "") + "没有搜到拍卖（该武器暂无在售紫卡）")
+                try:
+                    self._combine_riven_state()
+                    self._riven_canvas.yview_moveto(0)
+                except Exception:
+                    pass
+            self.root.after(0, show)
         threading.Thread(target=work, daemon=True).start()
 
-    def _riven_cols(self, row, texts, bold=False):
+    def _combine_riven_state(self):
+        """状态栏合并：分析结论（市场评级…）｜ 拍卖列表/推荐说明"""
+        try:
+            st = self.riven_state.get()
+            ana = getattr(self, "_ra_last_state", "")
+            if ana and st and not st.startswith(ana):
+                self.riven_state.set(ana + " ｜ " + st)
+        except Exception:
+            pass
+
+    def do_riven_recommend(self):
+        """⭐ 推荐词条：按武器类型自动填 3 个热门正面词条（负面不限）→ 直接查价 + 分析。
+        没有完全匹配就退而求其次：少一个词条 → … → 任意词条（该武器最低价），并说明放宽了什么。"""
+        name = self.riven_entry.get().strip()
+        if not name:
+            messagebox.showinfo("推荐词条",
+                                "先在「武器」里填想买的紫卡武器（如 Rubico / 布拉玛 / 托里德），再点「⭐ 推荐词条」。",
+                                parent=self.root)
+            try:
+                self.riven_entry.focus_set()
+            except Exception:
+                pass
+            return
+        self.riven_state.set("正在按推荐词条查询…")
+        self._riven_rec_note = ""
+        self._ra_last_state = ""
+
+        def work():
+            weapons = api.riven_weapons()
+            slug = self._resolve_weapon_slug(name, weapons)
+            if not slug:
+                self.root.after(0, lambda: self.riven_state.set("没找到这个紫卡武器，换个写法试试"))
+                return
+            rtype = "rifle"
+            zh_name = name
+            for w in weapons:
+                if w.get("slug") == slug:
+                    rtype = w.get("rivenType") or "rifle"
+                    zh_name = api.weapon_name(w, "zh-hans") or api.weapon_name(w) or name
+                    break
+            import riven_analysis
+            rec = riven_analysis.recommend(rtype)
+            zh_by = getattr(self, "ra_zh_by_slug", {})
+            full_pos = rec["pos"][:3]
+            try:
+                used_pos, used_neg, aucs, note, relaxed = self._riven_search_relaxed(slug, full_pos, None)
+            except api.RateLimitError as e:
+                self.root.after(0, lambda m=str(e): self.riven_state.set(m)); return
+            except Exception as e:
+                self.root.after(0, lambda m=f"搜索失败：{str(e)[:50]}": self.riven_state.set(m)); return
+            show_pos = used_pos or []
+            labels = [zh_by.get(s, s) for s in show_pos]
+            full_labels = [zh_by.get(s, s) for s in full_pos]
+            if not aucs:
+                note_txt = "⭐ 推荐词条：该武器暂无在售紫卡（可点「📢 求购话术」去收）"
+            elif not relaxed:
+                note_txt = "⭐ 推荐词条：" + " + ".join(labels) + "（负面不限）"
+            else:
+                note_txt = ("⭐ 推荐词条没有完全匹配（" + " + ".join(full_labels) + "）→ 已放宽到："
+                            + (" + ".join(labels) if labels else "任意词条（最低价）") + "（负面不限）")
+            self._riven_rec_note = note_txt
+            res, pref = None, None
+            if show_pos:
+                res = riven_analysis.analyze(rtype, [(s, True, 0.0) for s in show_pos])
+                try:
+                    pref = api.riven_price_ref(slug, show_pos, None)
+                    if pref:
+                        base = pref.get("buyout_med") or pref.get("buyout_min")
+                        if base:
+                            pref["recommend"] = max(1, int(round(base * (1.0 if pref.get("basis") == "exact" else 0.85))))
+                except api.RateLimitError:
+                    pref = None
+                except Exception:
+                    pref = None
+            price_order = not show_pos
+
+            def done():
+                self._riven_fill_rows(show_pos)
+                try:
+                    if res is not None:
+                        self._show_riven_analysis(slug, rtype, res, pref)
+                    else:
+                        self._show_riven_naked_summary(slug, zh_name, rtype, aucs)
+                except Exception:
+                    pass
+                try:
+                    self._show_riven(aucs, slug, price_order=price_order)
+                except Exception:
+                    pass
+                if not aucs:
+                    self.riven_state.set(note_txt)
+                try:
+                    self._combine_riven_state()
+                    self._riven_canvas.yview_moveto(0)
+                except Exception:
+                    pass
+            self.root.after(0, done)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _riven_cols(self, row, texts, bold=False, wrap_last=False):
         font = ("Microsoft YaHei UI", 9, "bold") if bold else ("Microsoft YaHei UI", 9)
         mins = [92, 150, 130, 0, 84]
         weights = [0, 0, 0, 1, 0]
         for i, t in enumerate(texts):
+            wrap_this = bool(wrap_last and (not bold) and i == 3)
+            kw = {"wraplength": 280, "justify": "left"} if wrap_this else {}
             lbl = tk.Label(row, text=t, bg="#f5f6f8",
-                           fg="#6b7280" if bold else "#1f2937", font=font, anchor="w")
-            lbl.grid(row=0, column=i, sticky="w", padx=(0, 6))
+                           fg="#6b7280" if bold else "#1f2937", font=font, anchor="w", **kw)
+            lbl.grid(row=0, column=i, sticky=("nw" if wrap_this else "w"), padx=(0, 6))
             row.columnconfigure(i, minsize=mins[i], weight=weights[i])
         return row
 
@@ -2708,19 +3670,37 @@ class App:
         return {"ingame": "游戏中", "online": "在线", "offline": "离线",
                 "invisible": "不可见"}.get(str(st or "").lower(), str(st or "离线"))
 
-    def _show_riven(self, aucs, slug):
+    def _show_riven(self, aucs, slug, price_order=False):
         for w in self.riven_inner.winfo_children():
             w.destroy()
+        note = getattr(self, "_riven_rec_note", "")
+        self._riven_rec_note = ""
+        try:
+            self.riven_list_area.pack_forget()
+        except Exception:
+            pass
+        try:
+            self.riven_list_title.config(
+                text=("🔨 拍卖列表（按一口价从低到高，前 50 条）" if price_order
+                      else "🔨 拍卖列表（按价格从低到高，前 50 条，游戏中优先）"))
+        except Exception:
+            pass
         if not aucs:
-            self.riven_state.set("没有搜到拍卖")
+            self.riven_state.set((note + " ｜ " if note else "") + "没有搜到拍卖")
             return
-        # 先游戏中、再在线、最后离线（同状态内保持价格顺序）
-        aucs = sorted(aucs, key=self._status_rank)
+        if not price_order:
+            # 先游戏中、再在线、最后离线（同状态内保持价格顺序）
+            aucs = sorted(aucs, key=self._status_rank)
         ingame = sum(1 for a in aucs if self._status_rank(a) == 0)
         online = sum(1 for a in aucs if self._status_rank(a) == 1)
         offline = len(aucs) - ingame - online
         self.riven_state.set(
-            f"{slug}：共 {len(aucs)} 条（🎮{ingame} 🟢{online} ⚫{offline}），展示前 50 条")
+            (note + " ｜ " if note else "")
+            + f"{slug}：共 {len(aucs)} 条（🎮{ingame} 🟢{online} ⚫{offline}），展示前 50 条")
+        try:
+            self.riven_list_area.pack(fill="x")
+        except Exception:
+            pass
         amap = {}
         try:
             for a in api.riven_attributes():
@@ -2732,14 +3712,14 @@ class App:
             it = a.get("item") or {}
             owner = a.get("owner") or {}
             rank = self._status_rank(a)
-            if rank != last_rank:
+            if (not price_order) and rank != last_rank:
                 last_rank = rank
                 st = (owner.get("status") or "offline").lower()
                 tk.Label(self.riven_inner, text=self._status_label(st), bg="#f5f6f8",
                          fg={"ingame": "#16a34a", "online": "#1d6fa5"}.get(st, "#9ca3af"),
                          font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", pady=(5, 1))
             if a.get("is_direct_sell") and a.get("buyout_price"):
-                price = f"{a['buyout_price']}p 一口"
+                price = f"{a['buyout_price']}p 一口价"
             else:
                 price = f"{a.get('top_bid') or a.get('starting_price') or '-'}p 竞价"
             attrs = "，".join(
@@ -2752,7 +3732,7 @@ class App:
                 f"{owner.get('ingame_name','?')}（{self._st_zh(owner.get('status'))}）",
                 f"{it.get('name','?')} 洗{it.get('re_rolls','?')}",
                 attrs,
-            ])
+            ], wrap_last=True)
             ttk.Button(row, text="联系卖家", width=9,
                        command=lambda a=a: self._copy(api.contact_message(a, "riven"))).grid(
                 row=0, column=4, sticky="e", padx=(8, 0))
@@ -2935,9 +3915,8 @@ class App:
         top = ttk.Frame(f); top.pack(fill="x", padx=10, pady=(10, 2))
         ttk.Label(top, text="类型：").pack(side="left")
         self.lich_kind = tk.StringVar(value="玄骸（赤毒）")
-        self.lich_kind_cb = ttk.Combobox(top, textvariable=self.lich_kind, state="readonly", width=21,
-                                         values=["玄骸（赤毒）", "姐妹（信条）",
-                                                 "信条·Ergo Glast 轮换", "终幕·埃莉诺轮换"],
+        self.lich_kind_cb = ttk.Combobox(top, textvariable=self.lich_kind, state="readonly", width=14,
+                                         values=["玄骸（赤毒）", "姐妹（信条）"],
                                          takefocus=0)
         self.lich_kind_cb.pack(side="left")
         self.lich_kind_cb.bind("<<ComboboxSelected>>", lambda e: self._on_lich_kind_change())
@@ -2971,11 +3950,15 @@ class App:
                                    font=("Microsoft YaHei UI", 9), activebackground="#e5e7eb",
                                    cursor="hand2", command=self._toggle_ephem)
         self.ephem_btn.pack(side="left", padx=10)
-        ttk.Button(bar, text="↻ 刷新轮换", command=self._refresh_rotation, width=10).pack(side="left")
         self.lich_state = tk.StringVar(value="输入武器名后搜索（打一半也行，如 布拉玛 / bramma）；"
-                                            "类型选「信条·Ergo Glast 轮换 / 终幕·埃莉诺轮换」可看当前商店的元素加成")
-        tk.Label(f, textvariable=self.lich_state, bg="#f5f6f8", fg="#9ca3af",
-                 font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=10)
+                                            "信条/终幕武器的轮换兑换 → 已移到「商人」页（最上面两张卡）")
+        self.lich_state_lbl = tk.Label(f, textvariable=self.lich_state, bg="#f5f6f8", fg="#9ca3af",
+                                       font=("Microsoft YaHei UI", 9), anchor="w", justify="left")
+        self.lich_state_lbl.pack(anchor="w", padx=10)
+        try:
+            f.bind("<Configure>", lambda e: self.lich_state_lbl.configure(wraplength=max(240, e.width - 24)), add="+")
+        except Exception:
+            pass
         # 表头（拍卖 / 轮换 两种模式切换）
         self.lich_head_frame = ttk.Frame(f)
         self.lich_head_frame.pack(fill="x", padx=10, pady=(4, 0))
@@ -3021,89 +4004,15 @@ class App:
             self._lich_cols(self.lich_head_frame, ["价格", "卖家", "元素/伤害", "幻纹", ""], bold=True)
 
     def _on_lich_kind_change(self):
-        kt = self.lich_kind.get()
-        if "轮换" in kt:
-            self._load_rotation("tenet" if "信条" in kt else "coda")
-            return
         self._lich_head("auction")
         for w in self.lich_inner.winfo_children():
             w.destroy()
-        self.lich_state.set("输入武器名后搜索（打一半也行，如 布拉玛 / bramma）")
-
-    def _load_rotation(self, which, force=False):
-        """加载信条（Ergo Glast）/ 终幕（埃莉诺）当前轮换：武器 + 元素 + 加成%"""
-        self._rot_which = which
-        try:
-            cached = rotation.load_cache() is not None
-        except Exception:
-            cached = False
-        msg = "正在获取轮换信息..." if cached and not force else "正在获取轮换信息（首次需打开浏览器抓 wiki，约 20 秒）..."
-        self.lich_state.set(msg)
-
-        def work():
-            try:
-                data = rotation.get(force=force)
-            except Exception:
-                data = None
-            self.root.after(0, lambda d=data: self._render_rotation(which, d))
-        threading.Thread(target=work, daemon=True).start()
-
-    def _render_rotation(self, which, data):
-        for w in self.lich_inner.winfo_children():
-            w.destroy()
-        self._lich_head("rotation")
-        if not data:
-            self.lich_state.set("没拿到轮换数据：wiki 抓取失败（可能被 Cloudflare 拦截 / 网络不通），稍后点「↻ 刷新轮换」重试")
-            return
-        dd = data.get(which) or {}
-        ws = rotation.weapons_sorted(which, data)
-        if not ws:
-            self.lich_state.set(f"没拿到{rotation.which_label(which)}数据，点「↻ 刷新轮换」试试")
-            return
-        left = rotation.remaining_text(dd.get("next") or 0)
-        updated = time.strftime("%m-%d %H:%M", time.localtime(data.get("updated") or 0))
-        if data.get("live"):
-            extra = f" · 更新于 {updated}"
-        else:
-            extra = f" · ⚠ 离线快照（{updated}），点「↻ 刷新轮换」重试"
-        batch_txt = f"第 {dd['batch']} 批 · " if dd.get("batch") else ""
-        self.lich_state.set(
-            f"{rotation.which_label(which)}轮换（{batch_txt}剩 {left}）｜ {rotation.shop_text(which, data)}"
-            f"｜ wiki 玩家上报{extra}")
-        for w in ws:
-            row = ttk.Frame(self.lich_inner)
-            row.pack(fill="x", pady=1)
-            pct = float(w.get("pct") or 0)
-            note = "40 堕落全息密钥" if which == "tenet" else "活体心肌细胞 ×10"
-            self._lich_cols(row, [
-                w.get("zh") or w.get("en") or "?",
-                w.get("element_zh") or "?",
-                f"{pct:g}%",
-                note,
-            ], mins=[230, 80, 80, 180], weights=[1, 0, 0, 0])
-            # 高加成标色：≥40% 红，≥30% 蓝
-            if pct >= 30:
-                for c in row.winfo_children():
-                    try:
-                        if int(c.grid_info().get("column", -1)) == 2:
-                            c.configure(fg="#dc2626" if pct >= 40 else "#1d6fa5",
-                                        font=("Microsoft YaHei UI", 9, "bold"))
-                    except Exception:
-                        pass
-
-    def _refresh_rotation(self):
-        kt = self.lich_kind.get()
-        if "轮换" in kt:
-            self._load_rotation("tenet" if "信条" in kt else "coda", force=True)
-        else:
-            self.lich_state.set("先在「类型」里选「信条·Ergo Glast 轮换」或「终幕·埃莉诺轮换」，再点刷新")
+        self.lich_state.set("输入武器名后搜索（打一半也行，如 布拉玛 / bramma）；"
+                            "信条/终幕武器的轮换兑换 → 已移到「商人」页（最上面两张卡）")
 
     def do_lich_search(self):
         name = self.lich_entry.get().strip()
         kt = self.lich_kind.get()
-        if "轮换" in kt:
-            self._load_rotation("tenet" if "信条" in kt else "coda", force=False)
-            return
         if not name:
             messagebox.showwarning("提示", "请输入武器名"); return
         kind = "lich" if "玄骸" in kt else "sister"
@@ -3141,9 +4050,10 @@ class App:
                 except Exception:
                     rw = None
                 if rw:
-                    label = "信条·Ergo Glast 轮换" if rw == "tenet" else "终幕·埃莉诺轮换"
-                    self.root.after(0, lambda lb=label: (self.lich_kind.set(lb),
-                                                         self._on_lich_kind_change()))
+                    who = "信条·Ergo Glast" if rw == "tenet" else "终幕·埃莉诺"
+                    _msg = (f"「{name}」是{who} 轮换武器 → 已移到「商人」页：看当前武器 / 元素 / 加成 / 兑换；"
+                            "这里只查玄骸 / 姐妹的玩家拍卖")
+                    self.root.after(0, lambda m=_msg: self.lich_state.set(m))
                     return
                 self.root.after(0, lambda: self.lich_state.set("没找到这个武器，换个写法试试"))
                 return
@@ -3190,7 +4100,7 @@ class App:
                          fg={"ingame": "#16a34a", "online": "#1d6fa5"}.get(st, "#9ca3af"),
                          font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", pady=(5, 1))
             if a.get("is_direct_sell") and a.get("buyout_price"):
-                price = f"{a['buyout_price']}p 一口"
+                price = f"{a['buyout_price']}p 一口价"
             else:
                 price = f"{a.get('top_bid') or a.get('starting_price') or '-'}p 竞价"
             row = ttk.Frame(self.lich_inner)
@@ -3246,13 +4156,17 @@ class App:
         ("tau", "熔城"),
     ]
 
+    # 赏金奖励稀有度颜色（普通 / 非普通 / 稀有 / 传说）
+    BOUNTY_RAR_COLOR = {"Common": "#6b7280", "Uncommon": "#1d6fa5",
+                        "Rare": "#d97706", "Legendary": "#dc2626"}
+
     def build_bounty_tab(self, parent):
         f = ttk.Frame(parent)
         bar = ttk.Frame(f)
         bar.pack(fill="x", padx=10, pady=(10, 2))
         ttk.Button(bar, text="刷新赏金", command=self.do_bounty_refresh,
                    style="Accent.TButton").pack(side="left")
-        self.bounty_state = tk.StringVar(value="各世界赏金 · 轮次奖励（官方数据）")
+        self.bounty_state = tk.StringVar(value="各世界赏金 · 任务类型 + 分阶段奖励（官方数据）")
         tk.Label(bar, textvariable=self.bounty_state, bg="#f5f6f8", fg="#9ca3af",
                  font=("Microsoft YaHei UI", 9)).pack(side="left", padx=10)
         # 世界切换按钮
@@ -3281,12 +4195,15 @@ class App:
         canvas.configure(yscrollcommand=sb.set)
         canvas.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
+        self.bounty_canvas = canvas
+        self._bounty_all_open = set()        # 已展开「所有轮次奖励」的赏金卡片 (world_key, job_index)
         self._bounty_data = None
         self._select_bounty_world("cetus")
         self.root.after(700, self.do_bounty_refresh)
         return f
 
     def _select_bounty_world(self, key):
+        self._bounty_all_open = set()
         self.bounty_cur.set(key)
         for k, b in self.bounty_world_btns.items():
             if k == key:
@@ -3308,6 +4225,7 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     def _show_bounty(self, d):
+        self._bounty_all_open = set()
         self._bounty_data = d
         if d.get("error"):
             self.bounty_state.set("加载失败")
@@ -3316,8 +4234,31 @@ class App:
             tk.Label(self.bounty_inner, text="加载失败：" + d["error"], bg="#f5f6f8",
                      fg="#dc2626", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
             return
-        self.bounty_state.set("已更新（点上面按钮切换世界）")
+        import time as _t
+        self.bounty_state.set("已更新 " + _t.strftime("%H:%M:%S") + "（点上面按钮切换世界 · 轮换倒计时实时）")
         self._render_bounty_world()
+
+    def _toggle_bounty_all(self, ji):
+        """切换某一赏金卡片：只看当前轮次奖励 ↔ 查看该赏金所有轮次奖励（按 A/B/C 分区）"""
+        key = (self.bounty_cur.get(), ji)
+        s = getattr(self, "_bounty_all_open", None)
+        if s is None:
+            s = set()
+            self._bounty_all_open = s
+        if key in s:
+            s.discard(key)
+        else:
+            s.add(key)
+        frac = 0.0
+        try:
+            frac = float(self.bounty_canvas.yview()[0])
+        except Exception:
+            pass
+        self._render_bounty_world()
+        try:
+            self.root.after(80, lambda: self.bounty_canvas.yview_moveto(frac))
+        except Exception:
+            pass
 
     def _render_bounty_world(self):
         for w in self.bounty_inner.winfo_children():
@@ -3343,6 +4284,7 @@ class App:
                      bg="#f5f6f8", fg="#9ca3af",
                      font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=4, pady=8)
             return
+        tts_w = world.get("task_types") or []
         # 熔城：三区赏金板（官方 API 无任务轮换，展示固定信息）
         hubs = world.get("hubs") or []
         if hubs:
@@ -3389,15 +4331,14 @@ class App:
                          fg="#6b7280", font=("Microsoft YaHei UI", 8)).pack(side="left")
                 tk.Label(hd, text=f"奖励：{hub.get('reward') or '?'}  ", bg="#ffffff",
                          fg="#dc2626", font=("Microsoft YaHei UI", 9, "bold")).pack(side="right")
-                mgrid = tk.Frame(card, bg="#ffffff")
-                mgrid.pack(fill="x", padx=10, pady=(0, 8))
+                mrow = tk.Frame(card, bg="#ffffff")
+                mrow.pack(fill="x", padx=10, pady=(0, 8))
+                tk.Label(mrow, text="任务类型：", bg="#ffffff", fg="#6b7280",
+                         font=("Microsoft YaHei UI", 8, "bold")).pack(side="left")
                 ms = hub.get("missions") or []
                 for i, m in enumerate(ms):
-                    cell = tk.Frame(mgrid, bg="#f3f4f6")
-                    cell.grid(row=0, column=i, sticky="ew", padx=2)
-                    mgrid.columnconfigure(i, weight=1)
-                    tk.Label(cell, text=f"{i+1}. {m}", bg="#f3f4f6", fg="#1f2937",
-                             font=("Microsoft YaHei UI", 8)).pack(padx=6, pady=4)
+                    tk.Label(mrow, text=f" {m} ", bg="#e8f0f6", fg="#1d6fa5",
+                             font=("Microsoft YaHei UI", 9, "bold"), padx=3, pady=2).pack(side="left", padx=(0, 4))
             note = world.get("note") or ""
             if note:
                 tk.Label(self.bounty_inner, text="※ " + note, bg="#f5f6f8", fg="#9ca3af",
@@ -3409,48 +4350,171 @@ class App:
             tk.Label(self.bounty_inner, text="当前没有赏金任务", bg="#f5f6f8",
                      fg="#9ca3af", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
             return
+        # 图例：稀有度颜色 + 掉率/期望说明
+        legend = tk.Frame(self.bounty_inner, bg="#f5f6f8")
+        legend.pack(fill="x", padx=4, pady=(0, 3))
+        tk.Label(legend, text="奖励颜色 = 稀有度：", bg="#f5f6f8", fg="#6b7280",
+                 font=("Microsoft YaHei UI", 8)).pack(side="left")
+        for rk in ("Common", "Uncommon", "Rare", "Legendary"):
+            tk.Label(legend, text="● " + bounty.RARITY_ZH.get(rk, rk), bg="#f5f6f8",
+                     fg=self.BOUNTY_RAR_COLOR.get(rk, "#6b7280"),
+                     font=("Microsoft YaHei UI", 8, "bold")).pack(side="left", padx=(0, 6))
+        tk.Label(legend, text="  ｜ % = 该阶段内掉率（每阶段合计 100%）· 期望次数 ≈ 100 ÷ 概率（如 7.52% ≈ 13.3 次出一件）",
+                 bg="#f5f6f8", fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(side="left")
         ROT_COLOR = {"A": "#dc2626", "B": "#1d6fa5", "C": "#16a34a"}
-        for job in jobs:
-            # 每个档位一个卡片
+        open_set = getattr(self, "_bounty_all_open", set())
+
+        def _render_rewards(parent, rewards):
+            """把一组奖励按阶段分组画出来（阶段条 + 3 列网格）"""
+            groups = {}
+            for it in rewards:
+                groups.setdefault(it.get("s") or "", []).append(it)
+            order = sorted(groups.keys(), key=lambda s: (bounty.stage_rank(s), s))
+            for st in order:
+                arr = groups[st]
+                try:
+                    total = sum(float(x.get("p") or 0) for x in arr)
+                except Exception:
+                    total = 0
+                sbar = tk.Frame(parent, bg="#f3f4f6")
+                sbar.pack(fill="x", padx=10, pady=(4, 0))
+                tk.Label(sbar, text=f" {bounty.stage_zh(st)} ", bg="#f3f4f6", fg="#1f2937",
+                         font=("Microsoft YaHei UI", 9, "bold")).pack(side="left", pady=2)
+                tk.Label(sbar, text=f"{len(arr)} 项 · 掉率合计 {total:.0f}% · 单项期望 ≈ 100 ÷ 概率 次",
+                         bg="#f3f4f6", fg="#6b7280",
+                         font=("Microsoft YaHei UI", 8)).pack(side="left", padx=(8, 0))
+                grid = tk.Frame(parent, bg="#ffffff")
+                grid.pack(fill="x", padx=8, pady=(2, 4))
+                for c in range(3):
+                    grid.columnconfigure(c, weight=1, uniform="bounty")
+                for k2, it in enumerate(arr):
+                    nm = it.get("n") or "?"
+                    p2 = it.get("p")
+                    rcol = self.BOUNTY_RAR_COLOR.get(it.get("r") or "", "#6b7280")
+                    cell = tk.Frame(grid, bg="#f9fafb")
+                    cell.grid(row=k2 // 3, column=k2 % 3, sticky="ew", padx=2, pady=2)
+                    tk.Label(cell, text="●", bg="#f9fafb", fg=rcol,
+                             font=("Microsoft YaHei UI", 8)).pack(side="left", padx=(6, 2), pady=3)
+                    tk.Label(cell, text=nm, bg="#f9fafb", fg="#1f2937", anchor="w",
+                             font=("Microsoft YaHei UI", 8)).pack(side="left", padx=(0, 2), pady=3)
+                    if p2 is not None:
+                        try:
+                            ptxt = f"{float(p2):g}%"
+                        except Exception:
+                            ptxt = f"{p2}%"
+                        tk.Label(cell, text=ptxt, bg="#f9fafb", fg=rcol,
+                                 font=("Microsoft YaHei UI", 8, "bold")).pack(side="right", padx=(2, 6))
+
+        for ji, job in enumerate(jobs):
+            # 每个赏金（任务）一个卡片：任务类型 + 当前轮次奖励 + [查看所有轮次奖励]
             card = tk.Frame(self.bounty_inner, bg="#ffffff", highlightthickness=1,
                             highlightbackground="#e5e7eb")
             card.pack(fill="x", pady=4, padx=2)
             hdr = tk.Frame(card, bg="#ffffff")
-            hdr.pack(fill="x", padx=10, pady=(7, 4))
+            hdr.pack(fill="x", padx=10, pady=(8, 2))
             lv = job.get("levels") or "?"
-            tk.Label(hdr, text=f"{lv} 级", bg="#ffffff", fg="#1f2937",
-                     font=("Microsoft YaHei UI", 10, "bold")).pack(side="left")
+            if key in ("zariman", "entrati_lab", "hex") and tts_w:
+                tk.Label(hdr, text="任务类型：", bg="#ffffff", fg="#6b7280",
+                         font=("Microsoft YaHei UI", 8)).pack(side="left")
+                for tt in tts_w:
+                    tk.Label(hdr, text=f" {tt} ", bg="#e8f0f6", fg="#1d6fa5",
+                             font=("Microsoft YaHei UI", 9, "bold"), padx=2, pady=1).pack(side="left", padx=(0, 3))
+                tk.Label(hdr, text=f" {lv} 级", bg="#ffffff", fg="#1f2937",
+                         font=("Microsoft YaHei UI", 11, "bold")).pack(side="left", padx=(4, 0))
+            else:
+                jt_zh = job.get("job_type_zh") or "赏金"
+                tk.Label(hdr, text="任务类型：", bg="#ffffff", fg="#6b7280",
+                         font=("Microsoft YaHei UI", 8)).pack(side="left")
+                tk.Label(hdr, text=f" {jt_zh} ", bg="#1d6fa5", fg="#ffffff",
+                         font=("Microsoft YaHei UI", 10, "bold"), padx=4, pady=1).pack(side="left", padx=(2, 0))
+                tk.Label(hdr, text=f" {lv} 级", bg="#ffffff", fg="#1f2937",
+                         font=("Microsoft YaHei UI", 11, "bold")).pack(side="left", padx=(4, 0))
             rot = job.get("rotation")
             if rot:
                 tk.Label(hdr, text=f" {rot} 轮 ", bg=ROT_COLOR.get(rot, "#6b7280"),
                          fg="#ffffff", font=("Microsoft YaHei UI", 8, "bold"),
-                         padx=4, pady=1).pack(side="left", padx=(6, 0))
+                         padx=4, pady=1).pack(side="left", padx=(8, 0))
             else:
                 tk.Label(hdr, text=" 固定奖励 ", bg="#6b7280", fg="#ffffff",
                          font=("Microsoft YaHei UI", 8, "bold"),
+                         padx=4, pady=1).pack(side="left", padx=(8, 0))
+            if job.get("endless"):
+                tk.Label(hdr, text=" 无尽 ", bg="#d97706", fg="#ffffff",
+                         font=("Microsoft YaHei UI", 8, "bold"),
                          padx=4, pady=1).pack(side="left", padx=(6, 0))
+            mst = job.get("mastery")
+            if mst:
+                tk.Label(hdr, text=f"段位要求 {mst}", bg="#ffffff", fg="#6b7280",
+                         font=("Microsoft YaHei UI", 8)).pack(side="left", padx=(8, 0))
+            xp = job.get("xp") or []
+            if xp:
+                tk.Label(hdr, text="经验 +" + "/".join(str(x) for x in xp), bg="#ffffff",
+                         fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(side="left", padx=(8, 0))
             rewards = job.get("rewards") or []
-            tk.Label(hdr, text=f"共 {len(rewards)} 项", bg="#ffffff", fg="#9ca3af",
-                     font=("Microsoft YaHei UI", 8)).pack(side="right")
-            if not rewards:
+            all_rot = job.get("all") or {}
+            rot_keys = [rk for rk in ("A", "B", "C", "固定") if all_rot.get(rk)]
+            groups0 = {}
+            for it2 in rewards:
+                groups0.setdefault(it2.get("s") or "", []).append(it2)
+            tk.Label(hdr, text=f"共 {len(rewards)} 项奖励 · {len(groups0)} 个阶段", bg="#ffffff",
+                     fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(side="right")
+            if not rewards and not rot_keys:
                 tk.Label(card, text="奖励表未缓存", bg="#ffffff", fg="#9ca3af",
                          font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=12, pady=(0, 6))
                 continue
-            # 奖励卡片网格（3 列）
-            grid = tk.Frame(card, bg="#ffffff")
-            grid.pack(fill="x", padx=8, pady=(0, 8))
-            for c in range(3):
-                grid.columnconfigure(c, weight=1, uniform="bounty")
-            for i, it in enumerate(rewards):
-                nm = it.get("n") or "?"
-                p2 = it.get("p")
-                cell = tk.Frame(grid, bg="#f3f4f6")
-                cell.grid(row=i // 3, column=i % 3, sticky="ew", padx=2, pady=2)
-                tk.Label(cell, text=nm, bg="#f3f4f6", fg="#1f2937", anchor="w",
-                         font=("Microsoft YaHei UI", 8)).pack(side="left", padx=(6, 2), pady=3)
-                if p2 is not None:
-                    tk.Label(cell, text=f"{p2}%", bg="#f3f4f6", fg="#9ca3af",
-                             font=("Microsoft YaHei UI", 8)).pack(side="right", padx=(2, 6))
+            expanded = ((key, ji) in open_set)
+            # ---- 副标题：当前轮次奖励 + 「查看所有轮次奖励」按钮（每个赏金独立展开，按 A/B/C 分轮次）----
+            sub = tk.Frame(card, bg="#ffffff")
+            sub.pack(fill="x", padx=10, pady=(0, 2))
+            if rot:
+                tk.Label(sub, text=f"当前轮次奖励：{rot} 轮", bg="#ffffff", fg="#374151",
+                         font=("Microsoft YaHei UI", 8, "bold")).pack(side="left")
+            else:
+                tk.Label(sub, text="当前奖励：固定奖励池（该赏金无轮次）", bg="#ffffff", fg="#374151",
+                         font=("Microsoft YaHei UI", 8, "bold")).pack(side="left")
+            if rot_keys:
+                if rot_keys == ["固定"]:
+                    btxt = ("▲ 收起（只看固定奖励）" if expanded else "📋 查看所有奖励（固定奖励池）")
+                else:
+                    btxt = ("▲ 收起（只看当前轮次）" if expanded
+                            else f"📋 查看所有轮次奖励（{' / '.join(rot_keys)}）")
+                ttk.Button(sub, text=btxt, width=30,
+                           command=lambda idx=ji: self._toggle_bounty_all(idx)).pack(side="right")
+            if job.get("rotation_fallback"):
+                tk.Label(card,
+                         text=f"⚠ 官方暂无 {rot or '该'} 轮掉落表：当前轮次显示的是该档位合并后的参考奖励（可能包含其他轮次，以游戏内为准）",
+                         bg="#ffffff", fg="#b45309", font=("Microsoft YaHei UI", 8),
+                         anchor="w").pack(fill="x", padx=12, pady=(0, 2))
+            if expanded and rot_keys:
+                # 所有轮次：按 A → B → C → 固定 分区；每个轮次内再按阶段分组
+                for rk in rot_keys:
+                    arr = all_rot.get(rk) or []
+                    if not arr:
+                        continue
+                    rbar = tk.Frame(card, bg="#eef3f8")
+                    rbar.pack(fill="x", padx=8, pady=(5, 0))
+                    if rk == "固定":
+                        rlbl, rc = "固定奖励（该赏金无轮次）", "#6b7280"
+                    else:
+                        rlbl, rc = f"{rk} 轮奖励", ROT_COLOR.get(rk, "#6b7280")
+                    tk.Label(rbar, text=f" {rlbl} ", bg=rc, fg="#ffffff",
+                             font=("Microsoft YaHei UI", 9, "bold"), padx=4, pady=1).pack(
+                        side="left", padx=(2, 6), pady=3)
+                    if rk == rot:
+                        tk.Label(rbar, text="← 当前轮次", bg="#eef3f8", fg="#dc2626",
+                                 font=("Microsoft YaHei UI", 8, "bold")).pack(side="left")
+                    gs = {}
+                    for it3 in arr:
+                        gs.setdefault(it3.get("s") or "", []).append(it3)
+                    tk.Label(rbar, text=f"共 {len(arr)} 项 · {len(gs)} 个阶段", bg="#eef3f8", fg="#6b7280",
+                             font=("Microsoft YaHei UI", 8)).pack(side="right", padx=(0, 4))
+                    _render_rewards(card, arr)
+            else:
+                if rewards:
+                    _render_rewards(card, rewards)
+                else:
+                    tk.Label(card, text="该轮次奖励表未缓存", bg="#ffffff", fg="#9ca3af",
+                             font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=12, pady=(0, 6))
 
     def do_world_refresh(self):
         self.world_state.set("加载中...")
@@ -3584,123 +4648,32 @@ class App:
             kv(b, "虚空商人", "未出现", "#9ca3af")
         kv(b, "入侵", f"当前 {d.get('invasion', 0)} 个")
 
-    # ---------- 紫卡分析 ----------
-    def build_riven_analysis_tab(self, parent):
-        f = ttk.Frame(parent)
-        top = ttk.Frame(f); top.pack(fill="x", padx=10, pady=(10, 2))
-        ttk.Label(top, text="武器：").pack(side="left")
-        self.ra_entry = ttk.Entry(top, width=22)
-        self.ra_entry.pack(side="left")
-        ttk.Button(top, text="分析", command=self.do_riven_analyze,
-                   style="Accent.TButton").pack(side="left", padx=6)
-        shot_row = ttk.Frame(f); shot_row.pack(fill="x", padx=10, pady=(2, 0))
-        self._add_weapon_suggest(f, self.ra_entry, api.riven_weapons, before=shot_row)
-        self.ra_entry.bind("<Return>", lambda e: self._weapon_enter(self.ra_entry, self.do_riven_analyze))
-        ttk.Button(shot_row, text="📷 截图分析", command=self.do_riven_shot).pack(side="left")
-        ttk.Button(shot_row, text="📋 从剪贴板", command=self.do_riven_clip).pack(side="left", padx=6)
-        ttk.Button(shot_row, text="📁 选图片", command=self.do_riven_file).pack(side="left")
-        tk.Label(shot_row, text="（截图 → 自动识别词条 → 自动分析）", bg="#f5f6f8",
-                 fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(side="left", padx=8)
-        self.ra_state = tk.StringVar(value="输入武器名 + 下面选词条 → 点分析")
-        tk.Label(f, textvariable=self.ra_state, bg="#f5f6f8", fg="#9ca3af",
-                 font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=10)
-        box = ttk.Frame(f); box.pack(fill="x", padx=10, pady=(4, 2))
-        names = []
+    def _ra_row_clear(self, r):
+        """清空某一行词条（回到「（不选）」）"""
         try:
-            for a in api.riven_attributes():
-                names.append((api.weapon_name(a), a.get("slug")))
+            r["cb"].current(0)
+            r["pos"].set("+")
+            r["val"].delete(0, "end")
         except Exception:
             pass
-        self.ra_rows = []
-        for i in range(4):
-            row = ttk.Frame(box); row.pack(fill="x", pady=1)
-            ttk.Label(row, text=f"词条{i+1}：", width=7, anchor="w").pack(side="left")
-            cb = ttk.Combobox(row, state="readonly", width=20,
-                              values=[n for n, s in names], takefocus=0)
-            cb.pack(side="left")
-            pos = tk.StringVar(value="+")
-            ttk.Combobox(row, textvariable=pos, state="readonly", width=3,
-                         values=["+", "-"], takefocus=0).pack(side="left", padx=4)
-            ttk.Label(row, text="数值：").pack(side="left")
-            val = ttk.Entry(row, width=8)
-            val.pack(side="left")
-            self.ra_rows.append({"cb": cb, "pos": pos, "val": val, "names": names})
-        # 结果区：三列显示（内容多时可滚动）
-        outer = tk.Frame(f, bg="#ffffff", bd=1, relief="solid")
-        outer.pack(fill="both", expand=True, padx=10, pady=(6, 10))
-        ra_canvas = tk.Canvas(outer, highlightthickness=0, bg="#ffffff")
-        ra_sb = ttk.Scrollbar(outer, orient="vertical", command=ra_canvas.yview)
-        self.ra_result_frame = tk.Frame(ra_canvas, bg="#ffffff")
-        self.ra_result_frame.bind(
-            "<Configure>",
-            lambda e: ra_canvas.configure(scrollregion=ra_canvas.bbox("all")))
-        ra_win = ra_canvas.create_window((0, 0), window=self.ra_result_frame, anchor="nw")
-        ra_canvas.bind("<Configure>",
-                       lambda e, w=ra_win: ra_canvas.itemconfigure(w, width=e.width))
-        ra_canvas.configure(yscrollcommand=ra_sb.set)
-        ra_canvas.pack(side="left", fill="both", expand=True)
-        ra_sb.pack(side="right", fill="y")
-        self._ra_canvas = ra_canvas
-        self.ra_cols = []
-        for i in range(3):
-            col = tk.Frame(self.ra_result_frame, bg="#ffffff")
-            col.grid(row=0, column=i, sticky="nsew", padx=10, pady=6)
-            self.ra_result_frame.columnconfigure(i, weight=1)
-            self.ra_cols.append(col)
-        return f
 
-    def do_riven_analyze(self):
-        wname = self.ra_entry.get().strip()
-        if not wname:
-            messagebox.showwarning("提示", "请输入武器名"); return
-        stats = []
-        for r in self.ra_rows:
-            idx = r["cb"].current()
-            if idx < 0:
-                continue
-            zh, slug = r["names"][idx]
-            positive = r["pos"].get() == "+"
-            try:
-                value = float(r["val"].get() or 0)
-            except Exception:
-                value = 0
-            stats.append((slug, positive, value))
-        if not stats:
-            messagebox.showwarning("提示", "至少选一个词条"); return
-        self.ra_state.set("分析中...")
-        def work():
-            slug = self._resolve_weapon_slug(wname, api.riven_weapons())
-            if not slug:
-                self.root.after(0, lambda: self.ra_state.set("没找到这个武器，换个写法试试"))
-                return
-            rtype = "rifle"
-            for w in api.riven_weapons():
-                if w.get("slug") == slug:
-                    rtype = w.get("rivenType") or "rifle"
-                    break
-            import riven_analysis
-            res = riven_analysis.analyze(rtype, stats)
-            pref = None
-            try:
-                pos = [s[0] for s in stats if s[1]]
-                negs = [s[0] for s in stats if not s[1]]
-                pref = api.riven_price_ref(slug, pos, negs or None)
-                if pref:
-                    base = pref.get("buyout_med") or pref.get("buyout_min")
-                    if base:
-                        factor = 1.0 if pref.get("basis") == "exact" else 0.85
-                        if negs:
-                            import riven_analysis as _ra
-                            bad = [n for n in negs if n not in _ra.DUMP]
-                            if bad:
-                                factor *= 0.7
-                        pref["recommend"] = max(1, int(round(base * factor)))
-            except api.RateLimitError as e:
-                self.root.after(0, lambda m=str(e): self.ra_state.set(m))
-            except Exception:
-                pass
-            self.root.after(0, lambda: self._show_riven_analysis(slug, rtype, res, pref))
-        threading.Thread(target=work, daemon=True).start()
+    def _ra_row_changed(self, r):
+        """把某行改回「（不选）」时，顺手清掉数值/正负，避免残留"""
+        try:
+            if r["cb"].current() <= 0:
+                r["pos"].set("+")
+                r["val"].delete(0, "end")
+        except Exception:
+            pass
+
+    def _clear_ra_rows(self):
+        """清空全部 4 行词条"""
+        for r in getattr(self, "ra_rows", []):
+            self._ra_row_clear(r)
+        try:
+            self.ra_state.set("已清空词条，重新选择后点「🔍 查价 / 分析」（或点「⭐ 推荐词条」）")
+        except Exception:
+            pass
 
     # ---------- 紫卡截图识别 ----------
     def do_riven_shot(self):
@@ -3771,7 +4744,10 @@ class App:
             self.ra_state.set("没识别到词条（截图太糊/框选不对？）")
             return
         for r in self.ra_rows:
-            r["cb"].set("")
+            try:
+                r["cb"].current(0)
+            except Exception:
+                r["cb"].set("")
             r["pos"].set("+")
             r["val"].delete(0, "end")
         for i, s in enumerate(stats[:4]):
@@ -3786,12 +4762,12 @@ class App:
                         idx = j; break
             if idx is None:
                 continue
-            r["cb"].current(idx)
+            r["cb"].current(idx + 1)
             r["pos"].set("+" if s["positive"] else "-")
             r["val"].insert(0, ("%g" % s["value"]))
         if wp:
-            self.ra_entry.delete(0, "end")
-            self.ra_entry.insert(0, wp["zh"])
+            self.riven_entry.delete(0, "end")
+            self.riven_entry.insert(0, wp["zh"])
         mr = res.get("mr")
         self._last_riven_name = res.get("riven_name")
         self.ra_state.set(
@@ -3799,7 +4775,7 @@ class App:
             + (f" · 段位{mr}" if mr else "")
             + f" · {len(stats)} 个词条")
         if wp and stats:
-            self.do_riven_analyze()
+            self.do_riven_query()
 
     def _show_riven_analysis(self, slug, rtype, res, pref=None):
         # 武器中英文名
@@ -3824,6 +4800,16 @@ class App:
         if pct is not None:
             state += f"（超过 {pct:.0f}% 在售）"
         self.ra_state.set(state)
+        try:
+            self._ra_last_state = state
+        except Exception:
+            pass
+        try:
+            if getattr(self, "_ra_hint_lbl", None) is not None:
+                self._ra_hint_lbl.destroy()
+                self._ra_hint_lbl = None
+        except Exception:
+            pass
         amap = {}
         try:
             for a in api.riven_attributes():
@@ -4492,15 +5478,26 @@ class App:
                     f"文库自动更新失败（可手动更新）：{_msg}"))
         threading.Thread(target=work, daemon=True).start()
 
-    def do_vendor_refresh(self):
-        self.vendor_state.set("加载中…（查市场价约 10 秒）")
+    def do_vendor_refresh(self, force_rot=False):
+        """刷新商人：虚空商人/瓦奇娅/泰辛/言录使/Darvo + 信条/终幕武器轮换"""
+        self.vendor_state.set("加载中…（查市场价约 10 秒；轮换首次抓取可能约 20 秒）")
+
         def work():
             try:
                 import vendors
                 data = vendors.fetch(with_price=True)
             except Exception as e:
                 data = {"error": str(e)[:120]}
-            self.root.after(0, lambda: self._show_vendors(data))
+            rot = None
+            try:
+                import rotation as _rot
+                rot = _rot.get(force=bool(force_rot))
+            except Exception:
+                try:
+                    rot = rotation.peek()
+                except Exception:
+                    rot = None
+            self.root.after(0, lambda: self._show_vendors(data, rot))
         threading.Thread(target=work, daemon=True).start()
 
     def _vendor_row(self, parent, name, cost, market, judge, color):
@@ -4509,14 +5506,14 @@ class App:
         row.columnconfigure(0, weight=1)
         tk.Label(row, text=name, bg="#ffffff", fg="#1f2937", anchor="w",
                  font=("Microsoft YaHei UI", 9)).grid(row=0, column=0, sticky="w")
-        tk.Label(row, text=cost, bg="#ffffff", fg="#6b7280", width=16, anchor="e",
-                 font=("Microsoft YaHei UI", 9)).grid(row=0, column=1, sticky="e")
-        tk.Label(row, text=market, bg="#ffffff", fg="#6b7280", width=12, anchor="e",
-                 font=("Microsoft YaHei UI", 9)).grid(row=0, column=2, sticky="e")
-        tk.Label(row, text=judge, bg="#ffffff", fg=color, width=7, anchor="e",
-                 font=("Microsoft YaHei UI", 9, "bold")).grid(row=0, column=3, sticky="e")
+        tk.Label(row, text=cost, bg="#ffffff", fg="#6b7280", width=15, anchor="e",
+                 font=("Microsoft YaHei UI", 8)).grid(row=0, column=1, sticky="e")
+        tk.Label(row, text=market, bg="#ffffff", fg="#6b7280", width=9, anchor="e",
+                 font=("Microsoft YaHei UI", 8)).grid(row=0, column=2, sticky="e")
+        tk.Label(row, text=judge, bg="#ffffff", fg=color, width=6, anchor="e",
+                 font=("Microsoft YaHei UI", 8, "bold")).grid(row=0, column=3, sticky="e")
 
-    def _show_vendors(self, d):
+    def _show_vendors(self, d, rot=None):
         for w in self.vendor_inner.winfo_children():
             w.destroy()
         if d.get("error"):
@@ -4524,139 +5521,166 @@ class App:
             tk.Label(self.vendor_inner, text="加载失败：" + d["error"], bg="#f5f6f8",
                      fg="#dc2626", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
             return
-        self.vendor_state.set("已更新")
+        self.vendor_state.set("已更新 " + time.strftime("%H:%M:%S") + "（含信条 / 终幕轮换）")
 
-        def card(title, color="#1f2937"):
-            outer = tk.Frame(self.vendor_inner, bg="#ffffff", highlightthickness=1,
+        # 两列网格：整体高度减半，一屏尽量放下全部商人内容；窗口窄/放大时滚动查看
+        grid = tk.Frame(self.vendor_inner, bg="#f5f6f8")
+        grid.pack(fill="x", anchor="n")
+        for c in (0, 1):
+            grid.columnconfigure(c, weight=1, uniform="vendor")
+
+        def card(title, color="#1f2937", row=0, col=0, span=1, right=""):
+            outer = tk.Frame(grid, bg="#ffffff", highlightthickness=1,
                              highlightbackground="#e5e7eb")
-            outer.pack(fill="x", pady=5, padx=2)
+            outer.grid(row=row, column=col, columnspan=span, sticky="nsew", padx=3, pady=3)
             head = tk.Frame(outer, bg="#ffffff")
-            head.pack(fill="x", padx=12, pady=(7, 3))
+            head.pack(fill="x", padx=9, pady=(5, 2))
             tk.Label(head, text=title, bg="#ffffff", fg=color,
-                     font=("Microsoft YaHei UI", 10, "bold")).pack(side="left")
+                     font=("Microsoft YaHei UI", 9, "bold")).pack(side="left")
+            if right:
+                tk.Label(head, text=right, bg="#ffffff", fg="#9ca3af",
+                         font=("Microsoft YaHei UI", 8)).pack(side="right")
             body = tk.Frame(outer, bg="#ffffff")
-            body.pack(fill="x", padx=12, pady=(0, 8))
+            body.pack(fill="x", padx=9, pady=(0, 6))
             return body
 
         def col_head(body, a="物品", b="商店价", c="市场价", d="建议"):
             row = tk.Frame(body, bg="#ffffff")
-            row.pack(fill="x", pady=(0, 2))
+            row.pack(fill="x", pady=(0, 1))
             row.columnconfigure(0, weight=1)
             tk.Label(row, text=a, bg="#ffffff", fg="#9ca3af", anchor="w",
                      font=("Microsoft YaHei UI", 8)).grid(row=0, column=0, sticky="w")
-            tk.Label(row, text=b, bg="#ffffff", fg="#9ca3af", width=14, anchor="e",
+            tk.Label(row, text=b, bg="#ffffff", fg="#9ca3af", width=15, anchor="e",
                      font=("Microsoft YaHei UI", 8)).grid(row=0, column=1, sticky="e")
-            tk.Label(row, text=c, bg="#ffffff", fg="#9ca3af", width=12, anchor="e",
+            tk.Label(row, text=c, bg="#ffffff", fg="#9ca3af", width=9, anchor="e",
                      font=("Microsoft YaHei UI", 8)).grid(row=0, column=2, sticky="e")
-            tk.Label(row, text=d, bg="#ffffff", fg="#9ca3af", width=7, anchor="e",
+            tk.Label(row, text=d, bg="#ffffff", fg="#9ca3af", width=6, anchor="e",
                      font=("Microsoft YaHei UI", 8)).grid(row=0, column=3, sticky="e")
 
-        # 虚空商人
-        baro = d.get("baro")
-        if baro:
-            if baro["status"] == "已到达":
-                b = card(f"🌌  虚空商人（Baro）· 剩余 {baro['left']}", "#7c3aed")
-                col_head(b)
-                items = list(baro.get("items") or [])
+        def two_col_list(body, items, cost_unit="", wrap=190):
+            """卡内两列小清单（把长列表高度减半，一屏尽量放下）"""
+            gr = tk.Frame(body, bg="#ffffff")
+            gr.pack(fill="x")
+            gr.columnconfigure(0, weight=1, uniform="vl")
+            gr.columnconfigure(1, weight=1, uniform="vl")
+            for i, it in enumerate(items):
+                cell = tk.Frame(gr, bg="#ffffff")
+                cell.grid(row=i // 2, column=i % 2, sticky="ew", padx=(0, 6))
+                cell.columnconfigure(0, weight=1)
+                tk.Label(cell, text=it.get("name") or "?", bg="#ffffff", fg="#374151", anchor="w",
+                         font=("Microsoft YaHei UI", 8), wraplength=wrap, justify="left").grid(
+                    row=0, column=0, sticky="w")
+                tk.Label(cell, text=f"{it.get('cost')} {cost_unit}".strip(), bg="#ffffff", fg="#6b7280",
+                         font=("Microsoft YaHei UI", 8)).grid(row=0, column=1, sticky="e", padx=(4, 0))
+            return gr
 
-                def _ratio(it):
-                    mp = it.get("market")
-                    dc = it.get("ducats") or 1
-                    return (mp or 0) / max(1, dc)
-
-                items.sort(key=lambda x: -_ratio(x))
-                tk.Label(b, text="按「1 杜卡德换多少白金」从高到低排（越靠前越值得买）",
-                         bg="#ffffff", fg="#9ca3af",
-                         font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(0, 2))
-                for it in items:
-                    cost = f"{it.get('ducats')}杜卡德 + {it.get('credits')}信用"
-                    mp = it.get("market")
-                    ratio = f"{_ratio(it):.2f}p/杜卡德" if mp else ""
-                    self._vendor_row(b, it.get("name") or "?",
-                                     cost + (f"（{ratio}）" if ratio else ""),
-                                     f"{mp}p" if mp else "—",
-                                     it.get("judge") or "", it.get("color") or "#6b7280")
-                if not baro.get("items"):
-                    tk.Label(b, text="商品数据暂未刷新（等他到货后再刷）", bg="#ffffff",
-                             fg="#9ca3af", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+        # ===== 第一行：信条 / 终幕 武器轮换兑换（从玄骸搜索移到商人页）=====
+        def rot_card(which, row, col):
+            if which == "tenet":
+                title = "⚔  信条武器轮换 · Ergo Glast（中继站）"
+                color = "#b45309"
+                cost_txt = "40 堕落全息密钥/把"
             else:
-                b = card(f"🌌  虚空商人（Baro）· {baro['status']}（{baro['left']}后）", "#7c3aed")
-                tk.Label(b, text="他还没到，到货后点「刷新商人」看本次商品和值得买的",
-                         bg="#ffffff", fg="#9ca3af",
-                         font=("Microsoft YaHei UI", 9)).pack(anchor="w")
-        else:
-            b = card("🌌  虚空商人（Baro）", "#7c3aed")
-            tk.Label(b, text="暂无数据", bg="#ffffff", fg="#9ca3af",
-                     font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+                title = "⚔  终幕武器轮换 · 埃莉诺（霍瓦尼亚）"
+                color = "#7c3aed"
+                cost_txt = "活体心肌细胞 ×10/把"
+            b = card(title, color, row=row, col=col, right=cost_txt)
+            if not rot:
+                tk.Label(b, text="没拿到轮换数据（wiki 抓取失败 / 网络不通）→ 点上方「刷新商人」或「↻ 刷新轮换」重试",
+                         bg="#ffffff", fg="#9ca3af", font=("Microsoft YaHei UI", 8),
+                         wraplength=400, justify="left").pack(anchor="w")
+                return
+            dd = rot.get(which) or {}
+            ws = rotation.weapons_sorted(which, rot)
+            if not ws:
+                tk.Label(b, text="暂无该商店数据，点「↻ 刷新轮换」重试", bg="#ffffff", fg="#9ca3af",
+                         font=("Microsoft YaHei UI", 8)).pack(anchor="w")
+                return
+            left = rotation.remaining_text(dd.get("next") or 0).replace(" ", "")
+            updated = time.strftime("%m-%d %H:%M", time.localtime(rot.get("updated") or 0))
+            info = tk.Frame(b, bg="#ffffff"); info.pack(fill="x", pady=(0, 1))
+            tk.Label(info, text=f"剩 {left}（每 4 天 0:00 UTC 换）", bg="#ffffff", fg="#dc2626",
+                     font=("Microsoft YaHei UI", 8, "bold")).pack(side="left")
+            if dd.get("batch"):
+                tk.Label(info, text=f"｜ 第 {dd['batch']} 批", bg="#ffffff", fg="#6b7280",
+                         font=("Microsoft YaHei UI", 8)).pack(side="left")
+            src = (f"wiki 玩家上报 · 更新 {updated}" if rot.get("live")
+                   else f"⚠ 离线快照（{updated}）· 点「↻ 刷新轮换」重试")
+            tk.Label(b, text=src, bg="#ffffff",
+                     fg=("#9ca3af" if rot.get("live") else "#b45309"),
+                     font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(0, 1))
+            hdr = tk.Frame(b, bg="#f9fafb"); hdr.pack(fill="x", pady=(2, 0))
+            hdr.columnconfigure(0, weight=1)
+            tk.Label(hdr, text="武器", bg="#f9fafb", fg="#9ca3af", anchor="w",
+                     font=("Microsoft YaHei UI", 8)).grid(row=0, column=0, sticky="w", padx=(4, 0))
+            tk.Label(hdr, text="元素", bg="#f9fafb", fg="#9ca3af", width=6, anchor="center",
+                     font=("Microsoft YaHei UI", 8)).grid(row=0, column=1, sticky="e")
+            tk.Label(hdr, text="加成", bg="#f9fafb", fg="#9ca3af", width=7, anchor="e",
+                     font=("Microsoft YaHei UI", 8)).grid(row=0, column=2, sticky="e", padx=(0, 4))
+            for w in ws:
+                pct = float(w.get("pct") or 0)
+                rw = tk.Frame(b, bg="#ffffff"); rw.pack(fill="x", pady=1)
+                rw.columnconfigure(0, weight=1)
+                tk.Label(rw, text=w.get("zh") or w.get("en") or "?", bg="#ffffff", fg="#1f2937",
+                         anchor="w", font=("Microsoft YaHei UI", 9)).grid(row=0, column=0, sticky="w")
+                tk.Label(rw, text=w.get("element_zh") or "?", bg="#ffffff", fg="#374151",
+                         width=6, anchor="center", font=("Microsoft YaHei UI", 9)).grid(
+                    row=0, column=1, sticky="e")
+                pc = "#9ca3af"
+                if pct >= 40:
+                    pc = "#dc2626"
+                elif pct >= 30:
+                    pc = "#1d6fa5"
+                tk.Label(rw, text=f"{pct:g}%", bg="#ffffff", fg=pc, width=7, anchor="e",
+                         font=("Microsoft YaHei UI", 9, "bold" if pct >= 30 else "normal")).grid(
+                    row=0, column=2, sticky="e", padx=(0, 4))
+            note = tk.Frame(b, bg="#ffffff"); note.pack(fill="x", pady=(3, 0))
+            tk.Label(note, text=("兑换：" + rotation.shop_text(which, rot)), bg="#ffffff", fg="#6b7280",
+                     font=("Microsoft YaHei UI", 8)).pack(side="left")
+            ttk.Button(note, text="↻ 刷新轮换", width=10,
+                       command=lambda: self.do_vendor_refresh(force_rot=True)).pack(side="right")
 
-        # Darvo
-        dv = d.get("darvo")
-        b = card("🛒  Darvo 每日特惠", "#0891b2")
-        if dv:
-            col_head(b, c="市场价")
-            cost = f"{dv.get('original')}→{dv.get('sale')}p (-{dv.get('discount')}%)"
-            mp = dv.get("market")
-            self._vendor_row(b, dv.get("name") or "?", cost,
-                             f"{mp}p" if mp else "—",
-                             dv.get("judge") or "", dv.get("color") or "#6b7280")
-            tk.Label(b, text=f"剩余 {dv.get('left')}", bg="#ffffff", fg="#9ca3af",
-                     font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(2, 0))
-        else:
-            tk.Label(b, text="暂无每日特惠", bg="#ffffff", fg="#9ca3af",
-                     font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+        rot_card("tenet", 0, 0)
+        rot_card("coda", 0, 1)
 
-        # 言录使（Teshin）钢铁之路
+        # ===== 第二行：泰辛（左） / 言录使（右）=====
         tz = d.get("teshin")
         if tz:
-            b = card(f"🗡  泰辛（Teshin）· 钢铁之路 · 钢铁精华 · 剩余 {tz['left']}", "#dc2626")
+            b = card("🗡  泰辛（Teshin）· 钢铁之路 · 钢铁精华", "#dc2626", row=1, col=0,
+                     right=f"剩余 {tz.get('left', '-')}")
             cur = tz.get("current") or {}
-            crow = tk.Frame(b, bg="#ffffff")
-            crow.pack(fill="x", pady=2)
+            crow = tk.Frame(b, bg="#ffffff"); crow.pack(fill="x", pady=(0, 2))
             crow.columnconfigure(0, weight=1)
             tk.Label(crow, text="本周轮换：" + (cur.get("name") or "?"), bg="#ffffff",
                      fg="#dc2626", font=("Microsoft YaHei UI", 9, "bold")).grid(row=0, column=0, sticky="w")
             tk.Label(crow, text=f"{cur.get('cost')} 钢铁精华", bg="#ffffff", fg="#6b7280",
                      font=("Microsoft YaHei UI", 9)).grid(row=0, column=1, sticky="e")
             tk.Label(b, text="常驻商品：", bg="#ffffff", fg="#9ca3af",
-                     font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(6, 2))
-            for it in tz.get("evergreen") or []:
-                r2 = tk.Frame(b, bg="#ffffff")
-                r2.pack(fill="x")
-                r2.columnconfigure(0, weight=1)
-                tk.Label(r2, text=it.get("name") or "?", bg="#ffffff", fg="#374151",
-                         font=("Microsoft YaHei UI", 9)).grid(row=0, column=0, sticky="w")
-                tk.Label(r2, text=f"{it.get('cost')} 精华", bg="#ffffff", fg="#6b7280",
-                         font=("Microsoft YaHei UI", 9)).grid(row=0, column=1, sticky="e")
+                     font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(3, 1))
+            two_col_list(b, tz.get("evergreen") or [], cost_unit="精华")
+        else:
+            b = card("🗡  泰辛（Teshin）· 钢铁之路", "#dc2626", row=1, col=0)
+            tk.Label(b, text="暂无数据（点「刷新商人」重试）", bg="#ffffff", fg="#9ca3af",
+                     font=("Microsoft YaHei UI", 8)).pack(anchor="w")
 
-        # 言录使（Acrithis，苦栓商店）
         ac = d.get("acrithis")
         if ac:
-            b = card("📖  言录使（Acrithis）· 苦栓商店", "#0891b2")
-            tk.Label(b, text=f"本周轮换（记录于 {ac['observed']}，每周一 0:00 UTC 刷新）",
-                     bg="#ffffff", fg="#9ca3af",
-                     font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(0, 2))
-            for it in ac.get("current") or []:
-                r = tk.Frame(b, bg="#ffffff")
-                r.pack(fill="x")
-                r.columnconfigure(0, weight=1)
-                tk.Label(r, text=it["name"], bg="#ffffff", fg="#1f2937",
-                         font=("Microsoft YaHei UI", 9)).grid(row=0, column=0, sticky="w")
-                tk.Label(r, text=f"{it['cost']} 苦栓", bg="#ffffff", fg="#6b7280",
-                         font=("Microsoft YaHei UI", 9)).grid(row=0, column=1, sticky="e")
-            tk.Label(b, text="商品池（每周随机 5 件，货币：苦栓）", bg="#ffffff", fg="#9ca3af",
-                     font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(6, 2))
-            for it in ac.get("pool") or []:
-                r = tk.Frame(b, bg="#ffffff")
-                r.pack(fill="x")
-                r.columnconfigure(0, weight=1)
-                tk.Label(r, text=it["name"], bg="#ffffff", fg="#374151",
-                         font=("Microsoft YaHei UI", 9)).grid(row=0, column=0, sticky="w")
-                tk.Label(r, text=f"{it['cost']} 苦栓", bg="#ffffff", fg="#6b7280",
-                         font=("Microsoft YaHei UI", 9)).grid(row=0, column=1, sticky="e")
+            b = card("📖  言录使（Acrithis）· 苦栓商店", "#0891b2", row=1, col=1)
+            tk.Label(b, text=f"本周轮换（记录于 {ac['observed']}，每周一 0:00 UTC 刷新）", bg="#ffffff",
+                     fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(0, 1))
+            two_col_list(b, ac.get("current") or [], cost_unit="苦栓")
+            tk.Label(b, text="商品池（每周随机 5 件）", bg="#ffffff", fg="#9ca3af",
+                     font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(4, 1))
+            two_col_list(b, ac.get("pool") or [], cost_unit="苦栓")
+        else:
+            b = card("📖  言录使（Acrithis）· 苦栓商店", "#0891b2", row=1, col=1)
+            tk.Label(b, text="暂无数据（点「刷新商人」重试）", bg="#ffffff", fg="#9ca3af",
+                     font=("Microsoft YaHei UI", 8)).pack(anchor="w")
 
-        # 瓦兹娅
+        # ===== 第三行：瓦奇娅（左） / Darvo（右）=====
         vz = d.get("varzia")
-        b = card(f"🏛  瓦兹娅（Prime Vault）· 剩余 {vz['left']}" if vz else "🏛  瓦兹娅（Prime Vault）", "#f59e0b")
+        b = card("🏛  瓦奇娅（Prime Vault）", "#f59e0b", row=2, col=0,
+                 right=(f"剩余 {vz['left']}" if vz else ""))
         if vz and vz.get("items"):
             def _vz_group(it):
                 nm = it.get("name") or ""
@@ -4676,20 +5700,76 @@ class App:
                 if not groups[g]:
                     continue
                 tk.Label(b, text=f"── {titles[g]} ──", bg="#ffffff", fg="#f59e0b",
-                         font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", pady=(6, 2))
-                for it in groups[g]:
-                    row = tk.Frame(b, bg="#ffffff")
-                    row.pack(fill="x", pady=1)
-                    row.columnconfigure(0, weight=1)
-                    tk.Label(row, text=it.get("name") or "?", bg="#ffffff", fg="#1f2937",
-                             anchor="w", font=("Microsoft YaHei UI", 9)).grid(row=0, column=0, sticky="w")
+                         font=("Microsoft YaHei UI", 8, "bold")).pack(anchor="w", pady=(3, 0))
+                gr = tk.Frame(b, bg="#ffffff"); gr.pack(fill="x")
+                gr.columnconfigure(0, weight=1, uniform="vz")
+                gr.columnconfigure(1, weight=1, uniform="vz")
+                for i, it in enumerate(groups[g]):
+                    cell = tk.Frame(gr, bg="#ffffff")
+                    cell.grid(row=i // 2, column=i % 2, sticky="ew", padx=(0, 6))
+                    cell.columnconfigure(0, weight=1)
+                    tk.Label(cell, text=it.get("name") or "?", bg="#ffffff", fg="#1f2937", anchor="w",
+                             font=("Microsoft YaHei UI", 8), wraplength=128, justify="left").grid(
+                        row=0, column=0, sticky="w", padx=(0, 2))
                     _cur = it.get("currency") or "白金"
                     _pr = it.get("price")
                     _price_txt = f"{_pr} {_cur}" if _pr is not None else "-"
-                    tk.Label(row, text=_price_txt, bg="#ffffff", fg="#6b7280",
-                             anchor="e", font=("Microsoft YaHei UI", 9)).grid(row=0, column=1, sticky="e")
+                    tk.Label(cell, text=_price_txt, bg="#ffffff", fg="#6b7280", anchor="e",
+                             font=("Microsoft YaHei UI", 8)).grid(row=0, column=1, sticky="e", padx=(4, 0))
         else:
             tk.Label(b, text="暂无商品", bg="#ffffff", fg="#9ca3af",
+                     font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+
+        dv = d.get("darvo")
+        b = card("🛒  Darvo 每日特惠", "#0891b2", row=2, col=1)
+        if dv:
+            col_head(b, c="市场价")
+            cost = f"{dv.get('original')}→{dv.get('sale')}p (-{dv.get('discount')}%)"
+            mp = dv.get("market")
+            self._vendor_row(b, dv.get("name") or "?", cost,
+                             f"{mp}p" if mp else "—",
+                             dv.get("judge") or "", dv.get("color") or "#6b7280")
+            tk.Label(b, text=f"剩余 {dv.get('left')}", bg="#ffffff", fg="#9ca3af",
+                     font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(2, 0))
+        else:
+            tk.Label(b, text="暂无每日特惠", bg="#ffffff", fg="#9ca3af",
+                     font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+
+        # ===== 第四行：虚空商人（Baro）；到货时通栏展示商品表 =====
+        baro = d.get("baro")
+        if baro:
+            if baro["status"] == "已到达":
+                b = card(f"🌌  虚空商人（Baro）· 剩余 {baro['left']}", "#7c3aed", row=3, col=0, span=2)
+                col_head(b)
+                items = list(baro.get("items") or [])
+
+                def _ratio(it):
+                    mp = it.get("market")
+                    dc = it.get("ducats") or 1
+                    return (mp or 0) / max(1, dc)
+
+                items.sort(key=lambda x: -_ratio(x))
+                tk.Label(b, text="按「1 杜卡德换多少白金」从高到低排（越靠前越值得买）",
+                         bg="#ffffff", fg="#9ca3af", font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(0, 1))
+                for it in items:
+                    cost = f"{it.get('ducats')}杜卡德 + {it.get('credits')}信用"
+                    mp = it.get("market")
+                    ratio = f"{_ratio(it):.2f}p/杜卡德" if mp else ""
+                    self._vendor_row(b, it.get("name") or "?",
+                                     cost + (f"（{ratio}）" if ratio else ""),
+                                     f"{mp}p" if mp else "—",
+                                     it.get("judge") or "", it.get("color") or "#6b7280")
+                if not baro.get("items"):
+                    tk.Label(b, text="商品数据暂未刷新（等他到货后再刷）", bg="#ffffff",
+                             fg="#9ca3af", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+            else:
+                b = card(f"🌌  虚空商人（Baro）· {baro['status']}（{baro['left']}后）", "#7c3aed",
+                         row=3, col=0, span=2)
+                tk.Label(b, text="他还没到，到货后点「刷新商人」看本次商品和值得买的",
+                         bg="#ffffff", fg="#9ca3af", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+        else:
+            b = card("🌌  虚空商人（Baro）", "#7c3aed", row=3, col=0, span=2)
+            tk.Label(b, text="暂无数据", bg="#ffffff", fg="#9ca3af",
                      font=("Microsoft YaHei UI", 9)).pack(anchor="w")
 
     def _id2name(self):
@@ -5199,9 +6279,9 @@ class App:
             elif kind == "sister":
                 lines = ["🔪 姐妹（信条）武器 · WM 拍卖（不是普通挂单）"]
                 if adv.get("ing_min") is not None:
-                    lines.append(f"游戏中一口最低：{adv['ing_min']}p")
+                    lines.append(f"游戏中一口价最低：{adv['ing_min']}p")
                 if adv.get("all_min") is not None:
-                    lines.append(f"全部一口最低：{adv['all_min']}p")
+                    lines.append(f"全部一口价最低：{adv['all_min']}p")
                 lines.append(f"在拍 {adv.get('total', 0)} 条（去「玄骸搜索」页可按元素%/幻纹筛选、联系卖家）")
             elif kind == "other" and rotation is not None:
                 which = adv["which"]
@@ -5215,7 +6295,7 @@ class App:
                     f"本周不在{label}轮换里（{batch}，剩 {left}）",
                     f"{batch}在卖：{cur}",
                     f"商店：{rotation.shop_text(which, data)}",
-                    "去「玄骸搜索」页选「信条/终幕 轮换」看完整元素%",
+                    "去「商人」页看信条/终幕武器轮换（武器 / 元素 / 加成 / 兑换价）",
                 ]
         except Exception as e:
             lines = [f"（轮换信息生成失败：{str(e)[:60]}）"]
@@ -5976,6 +7056,13 @@ if __name__ == "__main__":
         raise
     except Exception:
         _mutex = None
+    # 给本次解包目录写「归属标记」：以后异常退出留下的 _MEI 目录，下次启动能认出并自动清掉
+    try:
+        if getattr(sys, "frozen", False) and getattr(sys, "_MEIPASS", None):
+            with open(os.path.join(sys._MEIPASS, "_wf_mei_owner.txt"), "w", encoding="utf-8") as _mf:
+                _mf.write(f"WF-Assistant {config.VERSION} pid={os.getpid()}")
+    except Exception:
+        pass
     root = tk.Tk()
     app = App(root)
     if "--minimized" in sys.argv:          # 开机自启：直接进托盘，不弹窗口
@@ -5985,3 +7072,12 @@ if __name__ == "__main__":
         except Exception:
             pass
     root.mainloop()
+    # 兜底：即使还有非守护线程/托盘线程没收干净，也确保进程立刻退出（不留残留进程）
+    try:
+        config.log.info("应用已退出")
+    except Exception:
+        pass
+    try:
+        os._exit(0)
+    except Exception:
+        pass
