@@ -198,3 +198,22 @@ def check_latest():
         return info["version"] if info else None
     except Exception:
         return None
+
+
+def fetch_changelog(info, timeout=8):
+    """取「本次更新内容」：优先 release 里的 更新日志.txt 资产（小文件，走 GitHub/镜像），
+    失败则用 release 说明 body。都拿不到返回空串。"""
+    info = info or {}
+    try:
+        a = info.get("assets") or {}
+        url = a.get("更新日志.txt") or a.get("CHANGELOG.txt")
+        if url:
+            txt = fetch_text(url, timeout=timeout)
+            if txt and txt.strip():
+                return txt.strip()
+    except Exception:
+        pass
+    try:
+        return (info.get("body") or "").strip()
+    except Exception:
+        return ""
