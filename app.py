@@ -774,12 +774,16 @@ class App:
                                    parent=self.root)
             self._open_release_page()
             return
+        if getattr(self, "_updating", False):
+            return                      # 已经在更新中（防重复点）
+        self._updating = True
         upd_dir = os.path.join(config.CONFIG_DIR, "update")
         try:
             os.makedirs(upd_dir, exist_ok=True)
         except Exception:
             pass
         tmp_path = os.path.join(upd_dir, "WF-Assistant.exe.new")
+        prog = {"got": 0, "total": 0}   # 失败时告诉用户「已经下了多少 MB」
         self.status.set(f"正在下载新版本 v{v} …")
         config.log.info(f"自动更新：开始下载 v{v}")
 
@@ -825,6 +829,8 @@ class App:
                                     continue
                                 f.write(chunk)
                                 got += len(chunk)
+                                prog["got"] = got
+                                prog["total"] = total
                                 now = time.time()
                                 if now - last > 0.5:
                                     last = now
@@ -848,7 +854,8 @@ class App:
                             pass
                         continue
                 if not got_ok:
-                    raise RuntimeError("所有下载源都失败/太慢（" + "；".join(errors[:3]) + "）")
+                    _er = "；".join(errors[:5]) + ((" …等 %d 个源" % len(errors)) if len(errors) > 5 else "")
+                    raise RuntimeError("所有下载源都失败/太慢（试了 %d 个源：%s）" % (len(errors), _er))
                 # ③ 校验 SHA256（官方哈希；拿不到哈希就不冒风险）
                 if not want:
                     raise RuntimeError("拿不到官方 SHA256 校验值（GitHub/镜像都不通），已取消以保证安全")
@@ -904,9 +911,10 @@ class App:
                                  close_fds=True, cwd=upd_dir, env=env2)
                 ok = True
             except Exception as e:
-                err = str(e)[:140]
+                err = str(e)[:560]
 
             def done():
+                self._updating = False
                 if ok:
                     config.log.info(f"自动更新：v{v} 下载完成，退出并替换重启 …")
                     self.status.set("下载完成，正在重启到新版本…")
@@ -918,16 +926,56 @@ class App:
                             os.remove(tmp_path)
                     except Exception:
                         pass
-                    messagebox.showerror(
-                        "自动更新失败",
-                        f"{err}\n\n可以这样手动更新（数据/登录都保留）：\n"
-                        f"· 再试一次：设置 → 检查更新（会自动换下载源）\n"
-                        f"· 浏览器打开镜像下载：\n  gh-proxy.com/https://github.com/wyz770928792/wf-assistant/releases\n"
-                        f"· 或在 QQ 群文件 / GitHub Releases 下载最新安装包，双击安装即可",
-                        parent=self.root)
                     self.status.set("自动更新失败")
+                    try:
+                        self._show_update_fail(err, prog.get("got", 0), v, info)
+                    except Exception:
+                        pass
             self.root.after(0, done)
         threading.Thread(target=work, daemon=True).start()
+
+    def _show_update_fail(self, err, got, v, info):
+        """自动更新失败弹窗：显示已下载多少 MB + 三个选项：
+        「是」= 浏览器打开安装包镜像直链（下好双击安装）
+        「否」= 立即重试（重新按全部源依次试）
+        「取消」= 关闭（设置→检查更新 可再试 / 手动下载）"""
+        try:
+            import update as upd
+            mirrors = list(getattr(upd, "MIRRORS", []) or [])
+            repo = getattr(config, "REPO", "")
+            tag = "v" + str(v or "")
+            gh_page = f"https://github.com/{repo}/releases/tag/{tag}"
+            gh_dl = (f"https://github.com/{repo}/releases/download/{tag}/WF-Assistant-Setup-{v}.exe")
+            links = [m.rstrip("/") + "/" + gh_dl for m in mirrors[:3]]
+        except Exception:
+            gh_page, links = "https://github.com/wyz770928792/wf-assistant/releases", []
+        try:
+            got_mb = max(0.0, float(got or 0) / 1048576.0)
+        except Exception:
+            got_mb = 0.0
+        msg = (
+            f"{err}\n\n"
+            f"已下载 {got_mb:.1f} MB（没下完，不完整文件已删除；旧版未被改动，设置/登录/订单都在）\n\n"
+            f"· 「是」：用浏览器打开安装包下载（镜像直链；下好后双击安装即可）\n"
+            f"· 「否」：立即再试一次（重新按 {1 + len(mirrors)} 个源依次试）\n"
+            f"· 「取消」：关闭（稍后：⚙ 设置 → 检查更新；或手动下载）\n\n"
+            f"备用下载链接（复制到浏览器）：\n" + "\n".join(links)
+            + f"\nGitHub 发布页：{gh_page}"
+        )
+        r = messagebox.askyesnocancel("自动更新失败", msg, parent=self.root)
+        if r is True:
+            try:
+                import webbrowser
+                webbrowser.open(links[0] if links else gh_page)
+            except Exception:
+                pass
+            self.status.set("已用浏览器打开安装包下载（镜像直链）—— 下好后双击安装即可")
+        elif r is False:
+            self.status.set("正在重试自动更新…")
+            try:
+                self.root.after(500, lambda: self._do_auto_update(info))
+            except Exception:
+                pass
 
     def _manual_check_update(self):
         """设置里的「检查更新」：有新版 → 走自动更新 / 打开下载页"""
@@ -1239,7 +1287,7 @@ class App:
             ("批量操作", "我的订单：行首勾选 → 全选 / 删除所选 / 标记所选已完成（批量删单有确认）；可导出 CSV 记账"),
             ("求购跟价", "「自动跟价·监控」页可勾选「求购单也自动跟价」（跟到最高收价 +1）；跟价间隔最小 2 分钟 + 随机抖动"),
             ("托盘红点", "有成交/未读/目标价提醒时托盘图标右上角亮红点；打开窗口或点托盘「跟价·监控页」清除"),
-            ("自动更新", "启动时自动检查新版：发现 → 弹窗 →「是」自动下载+校验+重启；自动选源：系统网络(GitHub) → 探测到本机代理端口(v2rayN/Clash 等)会自动走 → 国内镜像（gh-proxy.com 等）；SHA256 按 GitHub 官方值校验；设置里可关"),
+            ("自动更新", "启动时自动检查新版：发现 → 弹窗 →「是」自动下载+校验+重启（10 个国内镜像轮流试，没挂 VPN 时镜像优先、GitHub 直连兜底；检查更新 API 直连不通会自动走镜像 API）；下载失败弹窗：「是」=浏览器打开安装包镜像直链、「否」=立即重试、「取消」=关闭，并显示已下载多少 MB；自动选源：系统网络(GitHub) → 探测到本机代理端口(v2rayN/Clash 等)会自动走 → 国内镜像（gh-proxy.com 等）；SHA256 按 GitHub 官方值校验；设置里可关"),
             ("滚轮", "所有列表/详情区都支持鼠标滚轮（指针放在内容上直接滚）；也可以拖右侧滚动条"),
             ("小屏适配", "小屏/高分屏自动放大或紧凑窗口；顶栏右侧按钮始终优先显示，窗口太窄时不会再被挤掉"),
             ("界面缩放", "Ctrl + = 放大 / Ctrl + - 缩小 / Ctrl + 0 恢复 100%，或 ⚙ 设置里选 80%/90%/100%/110%/125%/150%；重启生效；窗口也可自由拖大 / 最大化，内容自动换行滚动"),
