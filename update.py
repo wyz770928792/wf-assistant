@@ -1,7 +1,13 @@
 # -*- coding: utf-8 -*-
-"""检查 GitHub 新版本（需在 config.REPO 填仓库名）"""
+"""检查 / 自动更新（GitHub Releases）"""
+import re
+
 import requests
 import config
+
+API_RELEASE = "https://api.github.com/repos/{repo}/releases/latest"
+PAGE_LATEST = "https://github.com/{repo}/releases/latest"
+DL_URL = "https://github.com/{repo}/releases/download/{tag}/{name}"
 
 
 def _ver_tuple(s):
@@ -15,17 +21,180 @@ def _ver_tuple(s):
     return tuple(out[:4])
 
 
-def check_latest():
-    """返回比本地更新的版本号字符串，或 None"""
+def _ua():
+    return "WF-Assistant/" + str(getattr(config, "VERSION", "1.3"))
+
+
+# 国内直连 GitHub 慢/不稳时的下载加速镜像（「镜像前缀 + 原 GitHub 地址」形式）。
+# 镜像只负责加速下载；文件仍用 GitHub 上的 SHA256 校验，镜像无法篡改。
+MIRRORS = [
+    "https://gh-proxy.com/",
+    "https://ghproxy.net/",
+    "https://gh.ddlc.top/",
+]
+
+
+def mirrors_for(url):
+    """给一个 GitHub 下载地址，返回尝试顺序：[原地址, 镜像1, 镜像2, ...]（去重）"""
+    out = [url]
+    u = url or ""
+    if "github.com/" in u or "githubusercontent.com/" in u:
+        for m in MIRRORS:
+            c = m.rstrip("/") + "/" + u
+            if c not in out:
+                out.append(c)
+    return out
+
+
+# 本机常见代理端口（v2rayN 10808/10809、Clash 7890/7897、Watt Toolkit 等）
+# 加速器/代理只要开了本地端口，即使没开「系统代理」，更新也能自动走它
+LOCAL_PROXY_PORTS = [10808, 10809, 7890, 7897, 4780, 1080, 8889, 2080, 33210]
+
+
+def local_proxies():
+    """探测本机正在监听的常见代理端口；返回 ['http://127.0.0.1:10808', ...]"""
+    out = []
+    try:
+        import socket
+        for p in LOCAL_PROXY_PORTS:
+            s = socket.socket()
+            s.settimeout(0.25)
+            try:
+                if s.connect_ex(("127.0.0.1", p)) == 0:
+                    out.append("http://127.0.0.1:%d" % p)
+            except Exception:
+                pass
+            finally:
+                try:
+                    s.close()
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return out
+
+
+def _sys_proxy_on():
+    try:
+        import urllib.request
+        g = urllib.request.getproxies() or {}
+        return bool(g.get("http") or g.get("https"))
+    except Exception:
+        return False
+
+
+def _px(px):
+    return {"http": px, "https": px} if px else None
+
+
+def _get(url, timeout=8, headers=None):
+    """GET 小请求：先按系统网络（系统代理/直连），失败再逐个试本机代理端口"""
+    h = {"User-Agent": _ua()}
+    if headers:
+        h.update(headers)
+    for px in [None] + [_px(p) for p in local_proxies()]:
+        try:
+            return requests.get(url, timeout=timeout, headers=h, proxies=px)
+        except Exception:
+            continue
+    return None
+
+
+def fetch_text(url, timeout=20):
+    """取小文本（如 SHA256SUMS.txt）：原地址/镜像/本机代理 依次试；都失败返回 None"""
+    plan = []
+    pxs = local_proxies()
+    for u in mirrors_for(url):
+        plan.append((u, None))
+        for px in pxs:
+            plan.append((u, _px(px)))
+    for u, px in plan:
+        try:
+            r = requests.get(u, timeout=timeout, headers={"User-Agent": _ua()}, proxies=px)
+            if r.status_code == 200 and (r.text or "").strip():
+                return r.text
+        except Exception:
+            continue
+    return None
+
+
+def download_plan(url):
+    """更新下载尝试顺序（返回 [{url, label, proxies}]）：
+    系统网络(GitHub) → 本机代理端口(若探到) → 国内镜像 → 镜像+本机代理
+    有系统代理时 GitHub 排最前；没有系统代理但探到本机代理时，本机代理排最前。"""
+    pxs = local_proxies()
+    has_sys = _sys_proxy_on()
+    plan = []
+    if has_sys or not pxs:
+        plan.append({"url": url, "label": "GitHub", "proxies": None})
+    for px in pxs:
+        plan.append({"url": url, "label": "本机代理", "proxies": _px(px)})
+    if (not has_sys) and pxs:
+        plan.append({"url": url, "label": "GitHub", "proxies": None})
+    for m in MIRRORS:
+        plan.append({"url": m.rstrip("/") + "/" + url, "label": "镜像", "proxies": None})
+    for m in MIRRORS:
+        c = m.rstrip("/") + "/" + url
+        for px in pxs:
+            plan.append({"url": c, "label": "镜像+本机代理", "proxies": _px(px)})
+    # 去重（同 url + 同代理 只留第一个）
+    seen, out = set(), []
+    for it in plan:
+        k = (it["url"], str(it.get("proxies")))
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(it)
+    return out
+
+
+def fetch_update_info():
+    """返回比本地更新的版本信息 {'version', 'assets': {文件名: 下载地址}, 'body'}；
+    已是最新 / 网络不通 → None。先走 GitHub API，失败时用 releases/latest 跳转兜底（避开匿名限流）。"""
     repo = getattr(config, "REPO", None)
     if not repo:
         return None
+    tag, assets, body, digests = None, {}, "", {}
     try:
-        r = requests.get(f"https://api.github.com/repos/{repo}/releases/latest", timeout=8)
-        if r.status_code == 200:
-            tag = (r.json().get("tag_name") or "").lstrip("v").strip()
-            if tag and _ver_tuple(tag) > _ver_tuple(config.VERSION):
-                return tag
+        r = _get(API_RELEASE.format(repo=repo), timeout=8,
+                 headers={"Accept": "application/vnd.github+json"})
+        if r is not None and r.status_code == 200:
+            j = r.json()
+            tag = (j.get("tag_name") or "").lstrip("v").strip()
+            body = j.get("body") or ""
+            for a in j.get("assets") or []:
+                name = a.get("name")
+                url = a.get("browser_download_url")
+                if name and url:
+                    assets[name] = url
+                    dg = str(a.get("digest") or "").lower()
+                    if dg.startswith("sha256:"):
+                        digests[name] = dg.split(":", 1)[1].upper()
     except Exception:
         pass
-    return None
+    if not tag:
+        try:
+            r = _get(PAGE_LATEST.format(repo=repo), timeout=8)
+            if r is not None:
+                m = re.search(r"/releases/tag/([^/?#]+)", r.url or "")
+                if m:
+                    tag = m.group(1).lstrip("v").strip()
+        except Exception:
+            pass
+    if not tag or _ver_tuple(tag) <= _ver_tuple(config.VERSION):
+        return None
+    # 兜底地址（GitHub 固定规则：releases/download/<tag>/<文件名>）
+    assets.setdefault("WF-Assistant.exe", DL_URL.format(repo=repo, tag="v" + tag, name="WF-Assistant.exe"))
+    assets.setdefault("WF-Assistant-Setup-%s.exe" % tag,
+                      DL_URL.format(repo=repo, tag="v" + tag, name="WF-Assistant-Setup-%s.exe" % tag))
+    assets.setdefault("SHA256SUMS.txt", DL_URL.format(repo=repo, tag="v" + tag, name="SHA256SUMS.txt"))
+    return {"version": tag, "assets": assets, "body": body, "digests": digests}
+
+
+def check_latest():
+    """返回比本地更新的版本号字符串，或 None（兼容旧调用）"""
+    try:
+        info = fetch_update_info()
+        return info["version"] if info else None
+    except Exception:
+        return None
