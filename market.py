@@ -19,7 +19,9 @@ import history
 BASE = "https://api.warframe.market"
 CACHE_FILE = os.path.join(config.CONFIG_DIR, "market_rank.json")
 CACHE_TTL = 20 * 60          # 20 分钟
-TOP_CANDIDATES = 16          # 拉成交统计的候选数（近 4h 新挂单最多的物品）
+INITIAL_CANDIDATES = 24      # 首屏：拉成交统计的候选数（近 4h 新挂单最多的物品）
+FULL_CANDIDATES = 100        # 「查看详细」：拉 Top 100 的成交统计
+TOP_CANDIDATES = INITIAL_CANDIDATES
 
 
 def _read_cache():
@@ -160,77 +162,106 @@ def trend_series(payload):
     return out
 
 
-def build_rank(progress=None, force=False):
-    """构建行情榜（带缓存）。返回 {ts, orders_total, recent:[...], cands:[...]}"""
+def build_rank(progress=None, force=False, limit=None):
+    """构建行情榜（带缓存）。
+
+    limit: 拉成交统计的候选数（默认 INITIAL_CANDIDATES=24；「查看详细」传 100）
+    返回 {ts, orders_total, recent, cands, top_n, limit}
+    缓存 market_rank.json：{ts, orders_total, recent, stats:{slug: 汇总或None}}
+    """
     prog = progress or (lambda *a: None)
-    cache = _read_cache()
-    if cache and not force and time.time() - float(cache.get("ts") or 0) < CACHE_TTL:
-        return cache
-    prog("拉取最近 4 小时新挂单…", 0, 1)
-    data = fetch_recent()
-    idmap = _id_map()
-    agg = {}
-    for o in data:
-        iid = o.get("itemId") or ""
-        a = agg.get(iid)
-        if a is None:
-            a = agg[iid] = {"orders": 0, "sell": 0, "buy": 0, "qty": 0,
-                            "sellers": set(), "sell_min": None, "buy_max": None}
-        a["orders"] += 1
-        try:
-            q = int(o.get("quantity") or 1)
-            p = int(o.get("platinum") or 0)
-        except Exception:
-            q, p = 1, 0
-        a["qty"] += q
-        if o.get("type") == "sell":
-            a["sell"] += 1
-            if a["sell_min"] is None or p < a["sell_min"]:
-                a["sell_min"] = p
-        else:
-            a["buy"] += 1
-            if a["buy_max"] is None or p > a["buy_max"]:
-                a["buy_max"] = p
-        u = o.get("user") or {}
-        a["sellers"].add(u.get("id") or u.get("ingameName") or "")
-    recent = []
-    for iid, a in agg.items():
-        slug, zh, en = idmap.get(iid, ("", "", ""))
-        if not slug:
-            continue
-        recent.append({"iid": iid, "slug": slug, "zh": zh, "en": en,
-                       "orders": a["orders"], "sell": a["sell"], "buy": a["buy"],
-                       "qty": a["qty"], "sellers": len(a["sellers"]),
-                       "sell_min": a["sell_min"], "buy_max": a["buy_max"]})
-    recent.sort(key=lambda x: (-x["orders"], -x["qty"]))
-    cands = recent[:TOP_CANDIDATES]
-    n = len(cands)
-    for i, it in enumerate(cands):
+    try:
+        lim = int(limit or INITIAL_CANDIDATES)
+    except Exception:
+        lim = INITIAL_CANDIDATES
+    lim = max(1, min(lim, FULL_CANDIDATES))
+    cache = _read_cache() or {}
+    now = time.time()
+    fresh = bool(cache) and (now - float(cache.get("ts") or 0) < CACHE_TTL) and not force
+    recent = cache.get("recent") if fresh else None
+    orders_total = int(cache.get("orders_total") or 0) if fresh else 0
+    stats = dict(cache.get("stats") or {}) if fresh else {}
+    if not recent:
+        prog("拉取最近 4 小时新挂单…", 0, 1)
+        data = fetch_recent()
+        idmap = _id_map()
+        agg = {}
+        for o in data:
+            iid = o.get("itemId") or ""
+            a = agg.get(iid)
+            if a is None:
+                a = agg[iid] = {"orders": 0, "sell": 0, "buy": 0, "qty": 0,
+                                "sellers": set(), "sell_min": None, "buy_max": None}
+            a["orders"] += 1
+            try:
+                q = int(o.get("quantity") or 1)
+                p = int(o.get("platinum") or 0)
+            except Exception:
+                q, p = 1, 0
+            a["qty"] += q
+            if o.get("type") == "sell":
+                a["sell"] += 1
+                if a["sell_min"] is None or p < a["sell_min"]:
+                    a["sell_min"] = p
+            else:
+                a["buy"] += 1
+                if a["buy_max"] is None or p > a["buy_max"]:
+                    a["buy_max"] = p
+            u = o.get("user") or {}
+            a["sellers"].add(u.get("id") or u.get("ingameName") or "")
+        recent = []
+        for iid, a in agg.items():
+            slug, zh, en = idmap.get(iid, ("", "", ""))
+            if not slug:
+                continue
+            recent.append({"iid": iid, "slug": slug, "zh": zh, "en": en,
+                           "orders": a["orders"], "sell": a["sell"], "buy": a["buy"],
+                           "qty": a["qty"], "sellers": len(a["sellers"]),
+                           "sell_min": a["sell_min"], "buy_max": a["buy_max"]})
+        recent.sort(key=lambda x: (-x["orders"], -x["qty"]))
+        orders_total = len(data)
+        stats = {}
+    cands = recent[:lim]
+    # 只重试「还没有统计」或上次失败（None）的；成功的直接用缓存
+    need = [it for it in cands if not isinstance(stats.get(it["slug"]), dict)]
+    n = len(need)
+    for i, it in enumerate(need):
         prog(f"拉取成交统计 {i + 1}/{n}：{it['zh']}", i + 1, n)
         try:
-            s = summarize_stats(fetch_stats(it["slug"]))
-            it.update(s)
+            stats[it["slug"]] = summarize_stats(fetch_stats(it["slug"]))
         except Exception as e:
             try:
                 config.log.warning(f"行情统计失败 {it['slug']}: {str(e)[:80]}")
             except Exception:
                 pass
-            it.setdefault("chg24", None)
-            it.setdefault("vol48", None)
-    out = {"ts": time.time(), "orders_total": len(data),
-           "recent": recent, "cands": cands, "top_n": n}
-    _write_cache(out)
+            stats[it["slug"]] = None
+    out_cands = []
+    for it in cands:
+        c = dict(it)
+        s = stats.get(it["slug"])
+        if s:
+            c.update(s)
+        else:
+            c.setdefault("vol48", None)
+            c.setdefault("chg24", None)
+            c.setdefault("avg48", None)
+            c.setdefault("avg24", None)
+        out_cands.append(c)
+    out = {"ts": now, "orders_total": orders_total, "recent": recent,
+           "cands": out_cands, "top_n": len(out_cands), "limit": lim,
+           "stats": stats}
+    _write_cache({"ts": now, "orders_total": orders_total, "recent": recent, "stats": stats})
     return out
 
 
-def hot_rank(data, limit=10):
-    """热销排行：候选里按近 48h 成交量降序"""
-    arr = [c for c in (data.get("cands") or []) if c.get("vol48")]
+def hot_rank(data, limit=20):
+    """热销排行：候选里按近 48h 成交量降序（没成交的排最后，这样 Top 100 能展示满 100 条）"""
+    arr = list(data.get("cands") or [])
     arr.sort(key=lambda x: (-(x.get("vol48") or 0), -(x.get("vol90") or 0)))
     return arr[:limit]
 
 
-def movers(data, limit=5):
+def movers(data, limit=10):
     """涨跌榜（24h 涨跌%）→ (涨幅 list, 跌幅 list)"""
     arr = [c for c in (data.get("cands") or []) if c.get("chg24") is not None and (c.get("vol48") or 0) >= 2]
     up = sorted(arr, key=lambda x: -x["chg24"])[:limit]
