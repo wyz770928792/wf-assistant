@@ -104,3 +104,47 @@ def analyze(riven_type, stats):
     return {"score": round(score, 1), "rating": rating, "advice": advice,
             "detail": detail, "popular": popular,
             "popular_negative": popular_negative}
+
+
+# ==================== 推荐词条（买卡首选） ====================
+# 给不知道选什么词条的新手：按武器类型给一套「通用、好买、好卖」的词条组合
+RECOMMEND = {
+    "rifle": {
+        "pos": ["critical_chance", "critical_damage", "multishot"],
+        "neg": "zoom",
+        "label": "暴击率 + 暴击伤害 + 多重射击",
+        "neg_label": "变焦（废负面）",
+    },
+    "shotgun": {
+        "pos": ["critical_chance", "critical_damage", "multishot"],
+        "neg": "zoom",
+        "label": "暴击率 + 暴击伤害 + 多重射击",
+        "neg_label": "变焦（废负面）",
+    },
+    "pistol": {
+        "pos": ["critical_chance", "critical_damage", "multishot"],
+        "neg": "zoom",
+        "label": "暴击率 + 暴击伤害 + 多重射击",
+        "neg_label": "变焦（废负面）",
+    },
+    "melee": {
+        "pos": ["critical_chance", "critical_damage", "base_damage_/_melee_damage"],
+        "neg": "finisher_damage",
+        "label": "暴击率 + 暴击伤害 + 伤害",
+        "neg_label": "处决伤害（废负面）",
+    },
+    "archgun": {
+        "pos": ["critical_chance", "critical_damage", "multishot"],
+        "neg": "zoom",
+        "label": "暴击率 + 暴击伤害 + 多重射击",
+        "neg_label": "变焦（废负面）",
+    },
+}
+
+
+def recommend(riven_type):
+    """按武器类型返回推荐词条：{'pos': [slug...], 'neg': slug, 'label': zh, 'neg_label': zh}"""
+    t = riven_type if riven_type in RECOMMEND else "rifle"
+    x = RECOMMEND[t]
+    return {"pos": list(x["pos"]), "neg": x["neg"], "label": x["label"],
+            "neg_label": x["neg_label"], "type": t}
