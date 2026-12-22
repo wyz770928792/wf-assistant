@@ -429,13 +429,43 @@ def delete_order(order_id):
         return False, f"网络错误：{str(e)[:60]}"
 
 
-def close_order(order_id):
-    """标记订单已售/已买到（关闭订单）"""
+def close_order(order_id, quantity=None):
+    """标记订单已售/已买到（关闭订单 / 部分关闭）。
+
+    quantity=None → 直接关闭整单（旧行为）；
+    quantity=N    → 只关闭 N 个（官方 close(quantity)：挂单数量自动减去 N，减到 0 订单自动移除）
+    """
     if not auth.has_token():
         return False, AUTH_EXPIRED_MSG
     _throttle()
     try:
-        r = _send("POST", f"{API}/order/{order_id}/close", {})
+        body = {}
+        if quantity is not None:
+            try:
+                q = int(quantity)
+            except Exception:
+                q = 0
+            if q < 1:
+                return False, "关闭数量必须 ≥1"
+            body = {"quantity": q}
+        r = _send("POST", f"{API}/order/{order_id}/close", body)
+        if r.status_code in (200, 201):
+            return True, str(r.status_code)
+        return False, _friendly_err(r)
+    except Exception as e:
+        return False, f"网络错误：{str(e)[:60]}"
+
+
+def set_order_quantity(order_id, quantity):
+    """只改挂单数量（「已售 → 自动补货」用）：PATCH /v2/order/{id} {"quantity": n}"""
+    if not auth.has_token():
+        return False, AUTH_EXPIRED_MSG
+    _throttle()
+    try:
+        q = int(quantity)
+        if q < 1:
+            return False, "数量必须 ≥1"
+        r = _send("PATCH", f"{API}/order/{order_id}", {"quantity": q})
         if r.status_code in (200, 201):
             return True, str(r.status_code)
         return False, _friendly_err(r)
