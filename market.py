@@ -19,6 +19,7 @@ import history
 BASE = "https://api.warframe.market"
 CACHE_FILE = os.path.join(config.CONFIG_DIR, "market_rank.json")
 CACHE_TTL = 20 * 60          # 20 分钟
+CACHE_SCHEMA = 2             # 缓存结构版本（2 = 含 vol7 / 等级 by_rank）
 INITIAL_CANDIDATES = 24      # 首屏：拉成交统计的候选数（近 4h 新挂单最多的物品）
 FULL_CANDIDATES = 100        # 「查看详细」：拉 Top 100 的成交统计
 TOP_CANDIDATES = INITIAL_CANDIDATES
@@ -59,16 +60,17 @@ def fetch_stats(slug, timeout=30):
 
 
 def _id_map():
-    """itemId → (slug, 中文名, 英文名)"""
+    """itemId → (slug, 中文名, 英文名, maxRank)"""
     out = {}
     try:
         for _k, tup in match.load_items().items():
             try:
                 slug, iid, zh, en = tup[0], tup[1], tup[2], tup[3]
+                mr = int(tup[4] or 0) if len(tup) > 4 else 0
             except Exception:
                 continue
             if iid and iid not in out:
-                out[iid] = (slug, zh or en or slug, en or "")
+                out[iid] = (slug, zh or en or slug, en or "", mr)
     except Exception:
         pass
     return out
@@ -81,9 +83,19 @@ def _dt(s):
         return None
 
 
-def _points(arr):
+def _points(arr, rank=None):
+    """成交点 → [(时间戳, 均价, 成交量)]；rank 指定时只取该等级（mod_rank）"""
     out = []
     for p in (arr or []):
+        if rank is not None:
+            mr = p.get("mod_rank")
+            if mr is None:
+                continue
+            try:
+                if int(mr) != int(rank):
+                    continue
+            except Exception:
+                continue
         t = _dt(p.get("datetime"))
         if t is None:
             continue
@@ -108,11 +120,11 @@ def _vol_avg(pts):
     return v, sum(x[1] * x[2] for x in pts) / v
 
 
-def summarize_stats(payload):
-    """把 statistics 归一成排行/详情用的数字"""
+def summarize_stats(payload, rank=None):
+    """把 statistics 归一成排行/详情用的数字；rank 指定时只统计该等级（mod_rank）"""
     sc = (payload or {}).get("statistics_closed") or {}
-    hp = _points(sc.get("48hours"))
-    dp = _points(sc.get("90days"))
+    hp = _points(sc.get("48hours"), rank)
+    dp = _points(sc.get("90days"), rank)
     ref = hp[-1][0] if hp else (dp[-1][0] if dp else time.time())
     v48, a48 = _vol_avg(hp)
     r24 = [x for x in hp if x[0] >= ref - 86400]
@@ -143,16 +155,31 @@ def summarize_stats(payload):
         "chg24": round(chg, 1) if chg is not None else None,
         "last": round(last, 1) if last is not None else None,
         "vol90": v90, "avg90": round(a90, 1) if a90 is not None else None,
-        "avg7": round(a7, 1) if a7 is not None else None,
+        "vol7": v7, "avg7": round(a7, 1) if a7 is not None else None,
         "hi90": round(hi, 1) if hi is not None else None,
         "lo90": round(lo, 1) if lo is not None else None,
     }
 
 
-def trend_series(payload):
-    """90 天日线（有成交的日子）：→ [{'t': 时间戳, 'date': 'MM-DD', 'avg': 均价, 'vol': 成交量}]"""
+def closed_ranks(payload):
+    """成交统计里出现过的等级（mod_rank）；无等级返回 []"""
     sc = (payload or {}).get("statistics_closed") or {}
-    dp = _points(sc.get("90days"))
+    rs = set()
+    for k in ("48hours", "90days"):
+        for p in sc.get(k) or []:
+            r = p.get("mod_rank")
+            if r is not None:
+                try:
+                    rs.add(int(r))
+                except Exception:
+                    pass
+    return sorted(rs)
+
+
+def trend_series(payload, rank=None):
+    """90 天日线（有成交的日子）：→ [{'t': 时间戳, 'date': 'MM-DD', 'avg': 均价, 'vol': 成交量}]；rank 指定只取该等级"""
+    sc = (payload or {}).get("statistics_closed") or {}
+    dp = _points(sc.get("90days"), rank)
     out = []
     for t, a, v in dp:
         if v <= 0 or a <= 0:
@@ -177,10 +204,13 @@ def build_rank(progress=None, force=False, limit=None):
     lim = max(1, min(lim, FULL_CANDIDATES))
     cache = _read_cache() or {}
     now = time.time()
-    fresh = bool(cache) and (now - float(cache.get("ts") or 0) < CACHE_TTL) and not force
+    fresh = (bool(cache) and (now - float(cache.get("ts") or 0) < CACHE_TTL) and not force
+             and int(cache.get("schema") or 0) == CACHE_SCHEMA)
     recent = cache.get("recent") if fresh else None
     orders_total = int(cache.get("orders_total") or 0) if fresh else 0
     stats = dict(cache.get("stats") or {}) if fresh else {}
+    if fresh and stats and not any(isinstance(v, dict) and "vol7" in v for v in stats.values()):
+        stats = {}      # 旧版缓存（缺 vol7 等新字段）→ 重新拉成交统计（保留 recent，不重复拉新挂单）
     if not recent:
         prog("拉取最近 4 小时新挂单…", 0, 1)
         data = fetch_recent()
@@ -211,10 +241,10 @@ def build_rank(progress=None, force=False, limit=None):
             a["sellers"].add(u.get("id") or u.get("ingameName") or "")
         recent = []
         for iid, a in agg.items():
-            slug, zh, en = idmap.get(iid, ("", "", ""))
+            slug, zh, en, mr = idmap.get(iid, ("", "", "", 0))
             if not slug:
                 continue
-            recent.append({"iid": iid, "slug": slug, "zh": zh, "en": en,
+            recent.append({"iid": iid, "slug": slug, "zh": zh, "en": en, "mr": mr,
                            "orders": a["orders"], "sell": a["sell"], "buy": a["buy"],
                            "qty": a["qty"], "sellers": len(a["sellers"]),
                            "sell_min": a["sell_min"], "buy_max": a["buy_max"]})
@@ -228,13 +258,23 @@ def build_rank(progress=None, force=False, limit=None):
     for i, it in enumerate(need):
         prog(f"拉取成交统计 {i + 1}/{n}：{it['zh']}", i + 1, n)
         try:
-            stats[it["slug"]] = summarize_stats(fetch_stats(it["slug"]))
+            payload = fetch_stats(it["slug"])
+            s = summarize_stats(payload)
+            rks = closed_ranks(payload)
+            if rks:
+                s["ranks"] = rks
+                s["by_rank"] = {str(r): summarize_stats(payload, rank=r) for r in rks}
+            stats[it["slug"]] = s
         except Exception as e:
             try:
                 config.log.warning(f"行情统计失败 {it['slug']}: {str(e)[:80]}")
             except Exception:
                 pass
             stats[it["slug"]] = None
+    try:
+        tags = get_tags()
+    except Exception:
+        tags = {}
     out_cands = []
     for it in cands:
         c = dict(it)
@@ -246,11 +286,12 @@ def build_rank(progress=None, force=False, limit=None):
             c.setdefault("chg24", None)
             c.setdefault("avg48", None)
             c.setdefault("avg24", None)
+        c["cat"] = category_of(it.get("iid"), tags)
         out_cands.append(c)
     out = {"ts": now, "orders_total": orders_total, "recent": recent,
            "cands": out_cands, "top_n": len(out_cands), "limit": lim,
            "stats": stats}
-    _write_cache({"ts": now, "orders_total": orders_total, "recent": recent, "stats": stats})
+    _write_cache({"schema": CACHE_SCHEMA, "ts": now, "orders_total": orders_total, "recent": recent, "stats": stats})
     return out
 
 
@@ -267,6 +308,112 @@ def movers(data, limit=10):
     up = sorted(arr, key=lambda x: -x["chg24"])[:limit]
     down = sorted(arr, key=lambda x: x["chg24"])[:limit]
     return up, down
+
+
+# ==================== 类型（tags）& 榜单（v1.5.0） ====================
+TAGS_FILE = os.path.join(config.CONFIG_DIR, "item_tags.json")
+CATEGORY_ORDER = [("all", "总榜"), ("mod", "Mod"), ("arcane", "赋能"), ("warframe", "战甲"),
+                  ("weapon", "武器"), ("relic", "遗物"), ("other", "其他")]
+
+
+def get_tags(force=False):
+    """itemId → tags（/v2/items，缓存 7 天）"""
+    try:
+        with open(TAGS_FILE, encoding="utf-8") as f:
+            d = json.load(f)
+        if not force and d.get("tags") and time.time() - float(d.get("ts") or 0) < 7 * 86400:
+            return d["tags"]
+    except Exception:
+        pass
+    try:
+        api._throttle()
+        r = api._get("https://api.warframe.market/v2/items", timeout=40)
+        items = (r.json() or {}).get("data") or []
+        tags = {it.get("id"): (it.get("tags") or []) for it in items if it.get("id")}
+        if tags:
+            try:
+                with open(TAGS_FILE, "w", encoding="utf-8") as f:
+                    json.dump({"ts": time.time(), "tags": tags}, f)
+            except Exception:
+                pass
+        return tags
+    except Exception:
+        return {}
+
+
+def category_of(iid, tags=None):
+    """物品类型：mod / arcane / warframe / weapon / relic / other"""
+    tg = set((tags or {}).get(iid) or [])
+    if "mod" in tg:
+        return "mod"
+    if "arcane_enhancement" in tg:
+        return "arcane"
+    if "relic" in tg:
+        return "relic"
+    if "warframe" in tg:
+        return "warframe"
+    if "weapon" in tg:
+        return "weapon"
+    return "other"
+
+
+def price_of(c):
+    """价格榜用的价格：优先 7 天成交均价 → 48h 均价 → 最新成交价"""
+    for k in ("avg7", "avg48", "last"):
+        v = c.get(k)
+        if v is not None:
+            return v
+    return None
+
+
+def rank_entries(data):
+    """把候选展开成「物品 + 等级」条目：有等级的（Mod / 赋能…）每个等级单独一条（rank=等级）；
+    没等级的 rank=None。每条都带该等级的 vol7/avg7/chg24 等（来自官方 statistics 的 mod_rank 分组）。"""
+    out = []
+    for c in (data.get("cands") or []):
+        by = c.get("by_rank")
+        if isinstance(by, dict) and by:
+            for rk_s, rs in by.items():
+                try:
+                    rk = int(rk_s)
+                except Exception:
+                    rk = rk_s
+                e = dict(c)
+                e["rank"] = rk
+                for k in ("vol7", "avg7", "vol48", "avg48", "vol90", "avg90", "vol24", "avg24",
+                          "avg_prev24", "chg24", "last", "hi90", "lo90"):
+                    e[k] = (rs or {}).get(k)
+                out.append(e)
+        else:
+            e = dict(c)
+            e["rank"] = None
+            out.append(e)
+    return out
+
+
+def disp_name(e):
+    """榜单显示名：有等级的注明「（X级）」"""
+    zh = e.get("zh") or e.get("slug") or "?"
+    rk = e.get("rank")
+    if rk is None:
+        return zh
+    return f"{zh}（{rk}级）"
+
+
+def week_rank(data, limit=20):
+    """一周销量榜：按（物品+等级）的近 7 天成交量降序"""
+    arr = [e for e in rank_entries(data) if (e.get("vol7") or 0) > 0]
+    arr.sort(key=lambda e: (-(e.get("vol7") or 0), -(e.get("vol48") or 0), -(e.get("vol90") or 0)))
+    return arr[:limit]
+
+
+def price_rank(data, cat="all", desc=True, limit=20):
+    """价格榜：按类型筛选（all=总榜），只按价格排序（默认从高到低）
+    有等级的分等级各占一行（价格 = 该等级的 7 天均价 → 48h 均价 → 最新价）"""
+    arr = [e for e in rank_entries(data)
+           if (cat == "all" or e.get("cat") == cat) and price_of(e) is not None]
+    arr.sort(key=lambda e: -price_of(e) if desc else price_of(e))
+    return arr[:limit]
 
 
 def my_sales(limit=8):
